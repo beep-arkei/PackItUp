@@ -3,7 +3,26 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PackItUp — Resource Pack Studio</title>
+    <title>PackItUp — Minecraft Resource Pack Studio</title>
+    <meta
+      name="description"
+      content="A desktop-style web and Windows studio for creating, editing, validating, and exporting Minecraft: Java Edition resource packs with real local .jar assets and delta .packitup saves."
+    />
+    <meta name="theme-color" content="#121214" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:title" content="PackItUp — Minecraft Resource Pack Studio" />
+    <meta
+      property="og:description"
+      content="Multi-layer pixel art, waveform audio splicing with auto-Vorbis .ogg export, 3D model transforms, and delta .packitup projects for Minecraft: Java Edition."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PackItUp" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="PackItUp — Minecraft Resource Pack Studio" />
+    <meta
+      name="twitter:description"
+      content="Desktop-style studio for Minecraft: Java Edition resource packs in your browser or on Windows."
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -11,8 +30,8 @@
       rel="stylesheet"
     />
   </head>
-  <body class="h-screen w-screen overflow-hidden select-none">
-    <div id="root" class="h-full w-full"></div>
+  <body class="bg-[var(--bg-app)] text-[var(--text-primary)]">
+    <div id="root" class="min-h-screen w-full"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

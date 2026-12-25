@@ -1,79 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { useProject } from '../../state/ProjectContext';
+import { formatFileMb, useLatestRelease } from '../../core/useLatestRelease';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 
-const REPO_OWNER = 'beep-arkei';
-const REPO_NAME = 'PackItUp';
-const RELEASES_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
-const RELEASES_PAGE_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases`;
-
-interface ReleaseAsset {
-  name: string;
-  size: number;
-  browser_download_url: string;
-}
-
-interface ReleaseMetadata {
-  tag_name: string;
-  html_url: string;
-  assets: ReleaseAsset[];
-}
-
-function formatMb(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export const WindowsDownloadModal: React.FC = () => {
   const { setActiveModal, isDesktop } = useProject();
-  const [loading, setLoading] = useState(true);
-  const [release, setRelease] = useState<ReleaseMetadata | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (isDesktop) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    fetch(RELEASES_API_URL, { headers: { Accept: 'application/vnd.github+json' } })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(
-            res.status === 404
-              ? 'No published release found yet.'
-              : res.status === 403
-                ? 'GitHub API rate limit reached.'
-                : `HTTP ${res.status}`
-          );
-        }
-        return (await res.json()) as ReleaseMetadata;
-      })
-      .then((data) => {
-        if (!cancelled) setRelease(data);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to fetch release metadata.');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isDesktop]);
+  const { loading, release, setupAsset, portableAsset, error, releasesPageUrl } =
+    useLatestRelease(!isDesktop);
 
   if (isDesktop) return null;
-
-  const setupAsset = release?.assets.find(
-    (a) => a.name.toLowerCase().includes('setup') && a.name.toLowerCase().endsWith('.exe')
-  );
-  const portableAsset = release?.assets.find(
-    (a) => a.name.toLowerCase().includes('portable') && a.name.toLowerCase().endsWith('.exe')
-  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
@@ -114,7 +50,7 @@ export const WindowsDownloadModal: React.FC = () => {
                   {error ?? 'No Windows .exe binaries attached to the latest release yet.'}
                 </div>
                 <a
-                  href={release?.html_url ?? RELEASES_PAGE_URL}
+                  href={releasesPageUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] rounded-[2px] text-[var(--text-primary)]"
@@ -142,7 +78,7 @@ export const WindowsDownloadModal: React.FC = () => {
                       Installer ({setupAsset.name})
                     </span>
                     <span className="font-mono-tech text-[10px]">
-                      {formatMb(setupAsset.size)}
+                      {formatFileMb(setupAsset.size)}
                     </span>
                   </a>
                 )}
@@ -157,13 +93,13 @@ export const WindowsDownloadModal: React.FC = () => {
                       Portable ({portableAsset.name})
                     </span>
                     <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
-                      {formatMb(portableAsset.size)}
+                      {formatFileMb(portableAsset.size)}
                     </span>
                   </a>
                 )}
 
                 <a
-                  href={release?.html_url ?? RELEASES_PAGE_URL}
+                  href={releasesPageUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="text-[10px] font-mono-tech text-[var(--text-muted)] hover:text-[var(--text-primary)] self-end"

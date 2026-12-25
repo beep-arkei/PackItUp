@@ -44,7 +44,8 @@ export type ModalId =
   | 'preferences'
   | 'roadmap'
   | 'credits'
-  | 'windows-download';
+  | 'windows-download'
+  | 'shortcuts';
 
 export interface ToastMessage {
   id: string;
@@ -56,6 +57,10 @@ interface ProjectContextValue {
   // Environment
   storageMode: StorageMode;
   isDesktop: boolean;
+  appVersion: string;
+  webRoute: 'landing' | 'app';
+  navigateToApp: () => void;
+  navigateToLanding: () => void;
   minecraftDirHandle: FileSystemDirectoryHandle | null;
   connectMinecraftFolder: () => Promise<File[]>;
   nativeMinecraftPath: string | null;
@@ -142,6 +147,12 @@ const ProjectContext = createContext<ProjectContextValue | null>(null);
 export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [storageMode] = useState<StorageMode>(() => detectStorageMode());
   const isDesktop = storageMode === 'native-windows';
+  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [webRoute, setWebRoute] = useState<'landing' | 'app'>(() => {
+    if (typeof window === 'undefined') return 'landing';
+    if (detectStorageMode() === 'native-windows') return 'app';
+    return window.location.pathname.startsWith('/app') ? 'app' : 'landing';
+  });
   const [minecraftDirHandle, setMinecraftDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [nativeMinecraftPath, setNativeMinecraftPath] = useState<string | null>(null);
   const [nativeMinecraftExists, setNativeMinecraftExists] = useState(false);
@@ -214,6 +225,36 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [preferences.theme, preferences.customAccent]);
 
+  // Sync browser popstate routing (/ vs /app)
+  useEffect(() => {
+    if (isDesktop) return;
+    const onPop = () => {
+      setWebRoute(window.location.pathname.startsWith('/app') ? 'app' : 'landing');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [isDesktop]);
+
+  const navigateToApp = useCallback(() => {
+    if (isDesktop) return;
+    setWebRoute('app');
+    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/app')) {
+      window.history.pushState({}, '', '/app');
+    }
+    window.scrollTo(0, 0);
+  }, [isDesktop]);
+
+  const navigateToLanding = useCallback(() => {
+    if (isDesktop) return;
+    setActiveProject(null);
+    setScreen('launcher');
+    setWebRoute('landing');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
+    }
+    window.scrollTo(0, 0);
+  }, [isDesktop]);
+
   // Auto-detect %APPDATA%\.minecraft and scan version JARs in Native Windows Mode
   useEffect(() => {
     const bridge = getDesktopBridge();
@@ -221,6 +262,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     let cancelled = false;
     void bridge.getEnvironment().then(async (env) => {
       if (cancelled) return;
+      setAppVersion(env.appVersion || '1.0.0');
       setNativeMinecraftPath(env.defaultMinecraftPath);
       setNativeMinecraftExists(env.defaultMinecraftExists);
       if (env.defaultMinecraftExists) {
@@ -803,6 +845,10 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       value={{
         storageMode,
         isDesktop,
+        appVersion,
+        webRoute,
+        navigateToApp,
+        navigateToLanding,
         minecraftDirHandle,
         connectMinecraftFolder,
         nativeMinecraftPath,

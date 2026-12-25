@@ -1,5 +1,7 @@
 import React from 'react';
 import { ProjectProvider, useProject } from './state/ProjectContext';
+import { WebLandingPage } from './components/home/WebLandingPage';
+import { DesktopHomeHub } from './components/home/DesktopHomeHub';
 import { LauncherScreen } from './components/launcher/LauncherScreen';
 import { WorkspaceShell } from './components/workspace/WorkspaceShell';
 import { NewProjectWizard } from './components/launcher/NewProjectWizard';
@@ -8,20 +10,32 @@ import { PreferencesModal } from './components/modals/PreferencesModal';
 import { RoadmapModal } from './components/modals/RoadmapModal';
 import { CreditsModal } from './components/modals/CreditsModal';
 import { WindowsDownloadModal } from './components/modals/WindowsDownloadModal';
+import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { PixelIcon } from './components/ui/PixelIcon';
 
 const AppContent: React.FC = () => {
-  const { screen, activeModal, isDesktop, toasts, dismissToast } = useProject();
+  const { screen, webRoute, activeModal, isDesktop, toasts, dismissToast } = useProject();
+
+  const renderRoot = () => {
+    if (isDesktop) {
+      return screen === 'launcher' ? <DesktopHomeHub /> : <WorkspaceShell />;
+    }
+    if (webRoute === 'landing') {
+      return <WebLandingPage />;
+    }
+    return screen === 'launcher' ? <LauncherScreen /> : <WorkspaceShell />;
+  };
 
   return (
     <>
-      {screen === 'launcher' ? <LauncherScreen /> : <WorkspaceShell />}
+      {renderRoot()}
 
       {activeModal === 'new-wizard' && <NewProjectWizard />}
       {activeModal === 'project-settings' && <ProjectSettingsModal />}
       {activeModal === 'preferences' && <PreferencesModal />}
       {activeModal === 'roadmap' && <RoadmapModal />}
       {activeModal === 'credits' && <CreditsModal />}
+      {activeModal === 'shortcuts' && <ShortcutsModal />}
       {!isDesktop && activeModal === 'windows-download' && <WindowsDownloadModal />}
 
       {/* Toast Notifications */}

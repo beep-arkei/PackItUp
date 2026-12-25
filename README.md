@@ -19,10 +19,19 @@ npm run dev
 
 ## Build & Test
 ```bash
-npx tsc --noEmit
-npx vitest run
-npm run build
+npm run typecheck
+npm run electron:compile
+npm test
+npm run build           # Web production bundle (dist/)
+npm run desktop:build   # Windows NSIS installer & Portable .exe (release/)
 ```
+
+## Deployment
+- **Web (Vercel / Netlify / Cloudflare Pages):** Import the GitHub repository. `vercel.json` is preconfigured (`ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci`, `npm run build`, output `dist/`, SPA fallback rewrite for `/app`), and `public/_redirects` handles Netlify / Cloudflare Pages.
+- **Windows Desktop (`.exe`) Releases:** Tag and push a version to trigger [.github/workflows/build-windows.yml](.github/workflows/build-windows.yml):
+  ```powershell
+  git tag v1.0.0; git push origin v1.0.0
+  ```
 
 ## Credits
 Developed by **bepsteak** — Built with Google Antigravity.

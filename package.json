@@ -13,7 +13,7 @@
     "test": "vitest run",
     "electron:compile": "tsc -p tsconfig.electron.json --noEmit && node scripts/build-electron.mjs",
     "desktop:dev": "concurrently -k \"vite --port 5173\" \"wait-on http://localhost:5173 && node scripts/build-electron.mjs && electron . --dev\"",
-    "desktop:build": "npm run build && npm run electron:compile && electron-builder --win"
+    "desktop:build": "node scripts/build-desktop-web.mjs && npm run electron:compile && electron-builder --win"
   },
   "dependencies": {
     "jszip": "^3.10.1",

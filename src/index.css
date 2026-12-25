@@ -318,3 +318,17 @@ input[type="range"].studio-slider:hover::-moz-range-thumb {
 .app-no-drag {
   -webkit-app-region: no-drag;
 }
+
+/* Subtle 3.5% pixel-grid background texture for hero & empty zones */
+.bg-pixel-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+[data-theme="high-contrast-light"] .bg-pixel-grid {
+  background-image:
+    linear-gradient(to right, rgba(0, 0, 0, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.045) 1px, transparent 1px);
+}

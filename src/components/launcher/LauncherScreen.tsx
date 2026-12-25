@@ -16,6 +16,7 @@ export const LauncherScreen: React.FC = () => {
     projects,
     storageMode,
     isDesktop,
+    navigateToLanding,
     minecraftDirHandle,
     connectMinecraftFolder,
     nativeMinecraftPath,
@@ -121,12 +122,23 @@ export const LauncherScreen: React.FC = () => {
           isDesktop ? 'pr-[144px]' : ''
         }`}
       >
-        <div className="flex items-center gap-3">
+        <div className="app-no-drag flex items-center gap-3">
+          {!isDesktop && (
+            <ToolButton
+              variant="ghost"
+              size="xs"
+              onClick={navigateToLanding}
+              title="Back to Home"
+            >
+              <PixelIcon name="home" size={16} />
+              Home
+            </ToolButton>
+          )}
           <span className="text-xs font-semibold tracking-tight text-[var(--text-primary)]">
             PackItUp
           </span>
-          <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
-            JAVA RESOURCE PACK STUDIO
+          <span className="font-mono-tech text-[10px] text-[var(--text-muted)] hidden sm:inline">
+            WEB STUDIO
           </span>
         </div>
         <div className="app-no-drag flex items-center gap-1">
@@ -152,6 +164,13 @@ export const LauncherScreen: React.FC = () => {
           </ToolButton>
         </div>
       </header>
+
+      {/* Mobile viewport hint */}
+      {!isDesktop && (
+        <div className="md:hidden px-3 py-1.5 bg-[var(--accent-muted)] border-b border-[var(--accent)]/40 text-[11px] text-[var(--text-primary)] text-center">
+          PackItUp Studio is optimized for desktop screens.
+        </div>
+      )}
 
       {/* Main docked split */}
       <div className="flex-1 min-h-0 flex">

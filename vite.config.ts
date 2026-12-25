@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  base: './',
+  base: process.env.ELECTRON_BUILD === '1' ? './' : '/',
   plugins: [react(), tailwindcss()],
   optimizeDeps: {
     exclude: ['wasm-media-encoders'],

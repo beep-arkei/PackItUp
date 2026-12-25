@@ -15,6 +15,7 @@ interface MenuItem {
 export const TopMenuBar: React.FC = () => {
   const {
     isDesktop,
+    navigateToLanding,
     activeProject,
     progressStats,
     saveDeltaProject,
@@ -67,8 +68,14 @@ export const TopMenuBar: React.FC = () => {
       { label: 'Save .packitup (Delta)', shortcut: 'Ctrl+S', action: () => void saveDeltaProject(), disabled: !activeProject },
       { label: 'Export Resource Pack', action: () => void exportResourcePack(), disabled: !activeProject },
       ...(isDesktop
-        ? [{ label: 'Open resourcepacks Folder', action: () => void openResourcePacksInExplorer() }]
-        : [{ label: 'Windows App (.exe)...', action: () => setActiveModal('windows-download') }]),
+        ? [
+            { label: 'Home', action: closeToLauncher },
+            { label: 'Open resourcepacks Folder', action: () => void openResourcePacksInExplorer() },
+          ]
+        : [
+            { label: 'Windows App (.exe)...', action: () => setActiveModal('windows-download') },
+            { label: 'Back to Home (/)', action: navigateToLanding },
+          ]),
       { divider: true },
       { label: 'Close to Launcher', action: closeToLauncher },
     ],
@@ -122,6 +129,7 @@ export const TopMenuBar: React.FC = () => {
       ...(!isDesktop
         ? [{ label: 'Download Windows App (.exe)...', action: () => setActiveModal('windows-download') }, { divider: true }]
         : []),
+      { label: 'Keyboard Shortcuts...', action: () => setActiveModal('shortcuts') },
       { label: 'Roadmap...', action: () => setActiveModal('roadmap') },
       { label: 'Credits...', action: () => setActiveModal('credits') },
     ],
