@@ -3,7 +3,7 @@ import { useProject } from '../../state/ProjectContext';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 
-const REPO_OWNER = 'bepsteak';
+const REPO_OWNER = 'beep-arkei';
 const REPO_NAME = 'PackItUp';
 const RELEASES_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 const RELEASES_PAGE_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases`;
