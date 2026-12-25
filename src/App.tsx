@@ -14,6 +14,7 @@ import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { LiveReloadGuideModal } from './components/modals/LiveReloadGuideModal';
 import { HelpCenterModal } from './components/modals/HelpCenterModal';
 import { PixelIcon } from './components/ui/PixelIcon';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 
 const AppContent: React.FC = () => {
   const { screen, webRoute, activeModal, isDesktop, toasts, dismissToast } = useProject();
@@ -78,8 +79,10 @@ const AppContent: React.FC = () => {
 
 export default function App() {
   return (
-    <ProjectProvider>
-      <AppContent />
-    </ProjectProvider>
+    <ErrorBoundary>
+      <ProjectProvider>
+        <AppContent />
+      </ProjectProvider>
+    </ErrorBoundary>
   );
 }

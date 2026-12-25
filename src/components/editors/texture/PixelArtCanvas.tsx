@@ -73,19 +73,51 @@ function cloneLayers(layers: PixelLayer[]): PixelLayer[] {
   return layers.map((l) => ({ ...l, data: new Uint8ClampedArray(l.data) }));
 }
 
+function extractMatchingLayerData(
+  imgData: ImageData | null,
+  width: number,
+  height: number
+): Uint8ClampedArray {
+  const safeW = Math.max(1, Math.floor(width));
+  const safeH = Math.max(1, Math.floor(height));
+  const expectedLen = safeW * safeH * 4;
+  if (!imgData) return new Uint8ClampedArray(expectedLen);
+  if (imgData.data.length === expectedLen) {
+    return new Uint8ClampedArray(imgData.data);
+  }
+  if (imgData.width > 0 && imgData.height > 0 && imgData.data.length === imgData.width * imgData.height * 4) {
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = imgData.width;
+    srcCanvas.height = imgData.height;
+    srcCanvas.getContext('2d')!.putImageData(imgData, 0, 0);
+    const dstCanvas = document.createElement('canvas');
+    dstCanvas.width = safeW;
+    dstCanvas.height = safeH;
+    const dctx = dstCanvas.getContext('2d')!;
+    dctx.imageSmoothingEnabled = false;
+    dctx.drawImage(srcCanvas, 0, 0, safeW, safeH);
+    return new Uint8ClampedArray(dctx.getImageData(0, 0, safeW, safeH).data);
+  }
+  return new Uint8ClampedArray(expectedLen);
+}
+
 function compositeLayersToCanvas(layers: PixelLayer[], width: number, height: number): HTMLCanvasElement {
+  const safeW = Math.max(1, Math.floor(width));
+  const safeH = Math.max(1, Math.floor(height));
+  const expectedLen = safeW * safeH * 4;
   const out = document.createElement('canvas');
-  out.width = width;
-  out.height = height;
+  out.width = safeW;
+  out.height = safeH;
   const ctx = out.getContext('2d')!;
   const temp = document.createElement('canvas');
-  temp.width = width;
-  temp.height = height;
+  temp.width = safeW;
+  temp.height = safeH;
   const tctx = temp.getContext('2d')!;
 
   for (const layer of layers) {
     if (!layer.visible || layer.opacity <= 0) continue;
-    const img = new ImageData(new Uint8ClampedArray(layer.data), width, height);
+    if (layer.data.length !== expectedLen) continue;
+    const img = new ImageData(new Uint8ClampedArray(layer.data), safeW, safeH);
     tctx.putImageData(img, 0, 0);
     ctx.globalAlpha = layer.opacity / 100;
     ctx.drawImage(temp, 0, 0);
@@ -108,9 +140,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
       name: 'Base',
       visible: true,
       opacity: 100,
-      data: initialImageData
-        ? new Uint8ClampedArray(initialImageData.data)
-        : new Uint8ClampedArray(width * height * 4),
+      data: extractMatchingLayerData(initialImageData, width, height),
     },
   ]);
   const [activeLayerId, setActiveLayerId] = useState('layer_base');
@@ -123,7 +153,9 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
   const [showGrid, setShowGrid] = useState(true);
   const [rectFilled, setRectFilled] = useState(false);
 
-  const [zoom, setZoom] = useState(() => Math.min(3200, Math.max(100, Math.round((320 / Math.max(width, height)) * 100))));
+  const [zoom, setZoom] = useState(() =>
+    Math.min(3200, Math.max(25, Math.round((320 / Math.max(1, width, height)) * 100)))
+  );
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
 
@@ -144,9 +176,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
 
   // Reset layers if dimensions or initialImageData identity changes
   useEffect(() => {
-    const baseData = initialImageData
-      ? new Uint8ClampedArray(initialImageData.data)
-      : new Uint8ClampedArray(width * height * 4);
+    const baseData = extractMatchingLayerData(initialImageData, width, height);
     const next: PixelLayer[] = [
       { id: 'layer_base', name: 'Base', visible: true, opacity: 100, data: baseData },
     ];
@@ -154,7 +184,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     setActiveLayerId('layer_base');
     setUndoStack([]);
     setRedoStack([]);
-    const fitZoom = Math.min(3200, Math.max(100, Math.round((320 / Math.max(width, height)) * 100)));
+    const fitZoom = Math.min(3200, Math.max(25, Math.round((320 / Math.max(1, width, height)) * 100)));
     setZoom(fitZoom);
     setPan({ x: 0, y: 0 });
     onTelemetry({ resolution: `${width}x${height}`, zoom: fitZoom });
@@ -185,6 +215,10 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
 
   // Re-composite to display canvas & emit parent update
   useEffect(() => {
+    const expectedLen = Math.max(1, Math.floor(width)) * Math.max(1, Math.floor(height)) * 4;
+    if (expectedLen <= 0 || layers.length === 0 || layers.some((l) => l.data.length !== expectedLen)) {
+      return;
+    }
     const comp = compositeLayersToCanvas(layers, width, height);
     const disp = displayCanvasRef.current;
     if (disp) {
@@ -256,7 +290,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
             name: 'Base',
             visible: true,
             opacity: 100,
-            data: new Uint8ClampedArray(imgData.data),
+            data: extractMatchingLayerData(imgData, width, height),
           },
         ]);
         setActiveLayerId(id);
@@ -286,7 +320,8 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
       },
       getActiveLayerCanvas: () => {
         const active = layers.find((l) => l.id === activeLayerId) ?? layers[0];
-        if (!active) return null;
+        const expectedLen = Math.max(1, Math.floor(width)) * Math.max(1, Math.floor(height)) * 4;
+        if (!active || active.data.length !== expectedLen) return null;
         const c = document.createElement('canvas');
         c.width = width;
         c.height = height;
@@ -533,8 +568,9 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
 
   const handleWheelZoom = (e: React.WheelEvent) => {
     e.preventDefault();
+    const minZoom = width > 320 || height > 320 ? 25 : 100;
     const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
-    const next = Math.min(3200, Math.max(100, Math.round(zoom * factor)));
+    const next = Math.min(3200, Math.max(minZoom, Math.round(zoom * factor)));
     setZoom(next);
     onTelemetry({ zoom: next });
   };
@@ -737,7 +773,9 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
               size="xs"
               variant="ghost"
               onClick={() => {
-                const n = Math.max(100, zoom - 100);
+                const minZoom = width > 320 || height > 320 ? 25 : 100;
+                const step = zoom <= 100 ? 25 : 100;
+                const n = Math.max(minZoom, zoom - step);
                 setZoom(n);
                 onTelemetry({ zoom: n });
               }}

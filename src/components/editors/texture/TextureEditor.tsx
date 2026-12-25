@@ -454,6 +454,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
       <div className="flex-1 min-h-0 flex flex-col">
         {mode === 'pixel' && (
           <PixelArtCanvas
+            key={`${path}:${dims.width}x${dims.height}`}
             ref={pixelCanvasRef}
             width={dims.width}
             height={dims.height}
