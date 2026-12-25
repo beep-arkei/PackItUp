@@ -1,0 +1,156 @@
+import React, { useRef, useState } from 'react';
+import { useProject } from '../../state/ProjectContext';
+import { TopMenuBar } from './TopMenuBar';
+import { StatusBar } from './StatusBar';
+import { NavigationPane } from './NavigationPane';
+import { EmptyState } from '../ui/EmptyState';
+import { TextureEditor, BatchColorGradingView } from '../editors/texture/TextureEditor';
+import { AudioEditor } from '../editors/audio/AudioEditor';
+import { SoundsJsonEditor } from '../editors/audio/SoundsJsonEditor';
+import { Model3DEditor } from '../editors/Model3DEditor';
+import { BlockstateEditor } from '../editors/BlockstateEditor';
+import { LangEditor } from '../editors/LangEditor';
+import { TextsEditor } from '../editors/TextsEditor';
+import { PackMcmetaEditor } from '../editors/PackMcmetaEditor';
+import { ColormapEditor } from '../editors/ColormapEditor';
+import { FontGlyphEditor } from '../editors/FontGlyphEditor';
+
+export const WorkspaceShell: React.FC = () => {
+  const {
+    activeProject,
+    activePath,
+    batchGradingActive,
+    assets,
+    importJar,
+    setActiveModal,
+    updateActiveProject,
+  } = useProject();
+
+  const [navWidth, setNavWidth] = useState(280);
+  const [forcePixelForColormap, setForcePixelForColormap] = useState(false);
+  const resizingRef = useRef(false);
+  const jarInputRef = useRef<HTMLInputElement>(null);
+
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    resizingRef.current = true;
+    const onMove = (ev: PointerEvent) => {
+      if (!resizingRef.current) return;
+      setNavWidth(Math.max(200, Math.min(520, ev.clientX)));
+    };
+    const onUp = () => {
+      resizingRef.current = false;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const renderCenterEditor = () => {
+    if (batchGradingActive) {
+      return <BatchColorGradingView />;
+    }
+
+    if (!activePath) {
+      if (!activeProject?.jarId && assets.length <= 1) {
+        return (
+          <EmptyState
+            title="No textures loaded"
+            message="Load a local Minecraft client .jar file (e.g. 1.21.4.jar) to browse and edit real vanilla textures, sounds, models, and language files."
+            actions={[
+              {
+                label: 'Select Version .jar File',
+                icon: 'cube',
+                variant: 'primary',
+                onClick: () => jarInputRef.current?.click(),
+              },
+              {
+                label: 'Project Settings',
+                icon: 'settings',
+                onClick: () => setActiveModal('project-settings'),
+              },
+            ]}
+          />
+        );
+      }
+
+      return (
+        <EmptyState
+          title="Select an asset to edit"
+          message="Choose a texture, sound, model, blockstate, language file, or pack.mcmeta from the navigation pane."
+        />
+      );
+    }
+
+    const lower = activePath.toLowerCase();
+
+    if (lower === 'pack.mcmeta') return <PackMcmetaEditor />;
+    if (lower.includes('/colormap/') && lower.endsWith('.png') && !forcePixelForColormap) {
+      return <ColormapEditor path={activePath} onSwitchToPixel={() => setForcePixelForColormap(true)} />;
+    }
+    if (lower.endsWith('.png')) return <TextureEditor path={activePath} />;
+    if (lower.endsWith('.png.mcmeta')) {
+      return <TextureEditor path={activePath.slice(0, -'.mcmeta'.length)} />;
+    }
+    if (lower.endsWith('.ogg') || lower.endsWith('.wav') || lower.endsWith('.mp3') || lower.endsWith('.flac')) {
+      return <AudioEditor path={activePath} />;
+    }
+    if (lower.endsWith('sounds.json')) return <SoundsJsonEditor path={activePath} />;
+    if (lower.includes('/models/') && lower.endsWith('.json')) return <Model3DEditor path={activePath} />;
+    if (lower.includes('/blockstates/') && lower.endsWith('.json')) return <BlockstateEditor path={activePath} />;
+    if (lower.includes('/lang/') && lower.endsWith('.json')) return <LangEditor path={activePath} />;
+    if (lower.includes('/font/') && lower.endsWith('.json')) return <FontGlyphEditor path={activePath} />;
+    if (lower.endsWith('.txt')) return <TextsEditor path={activePath} />;
+
+    return (
+      <EmptyState
+        title="Unsupported asset format"
+        message={`PackItUp does not yet include a dedicated editor for ${activePath}.`}
+      />
+    );
+  };
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)]">
+      <input
+        ref={jarInputRef}
+        type="file"
+        accept=".jar"
+        className="hidden"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          const rec = await importJar(f);
+          if (rec) {
+            await updateActiveProject({
+              jarId: rec.id,
+              versionName: rec.versionName,
+              packFormat: rec.packFormat,
+            });
+          }
+        }}
+      />
+
+      <TopMenuBar />
+
+      <div className="flex-1 min-h-0 flex">
+        <NavigationPane width={navWidth} />
+
+        {/* Resizable Drag Divider */}
+        <div
+          onPointerDown={startResize}
+          className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-[var(--accent)]/60 transition-colors duration-100 -ml-0.5 z-10"
+        />
+
+        {/* Center Work Area */}
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-canvas)]">
+          {renderCenterEditor()}
+        </main>
+      </div>
+
+      <StatusBar />
+    </div>
+  );
+};

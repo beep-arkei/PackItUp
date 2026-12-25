@@ -1,0 +1,622 @@
+import React, { useMemo, useState } from 'react';
+import { useProject } from '../../state/ProjectContext';
+import { buildDynamicTree, buildSubjectGroups, type VirtualTreeNode } from '../../core/assetMeta';
+import type { AssetEntry, AssetStatus, NavViewMode, TreeTagKey } from '../../core/types';
+import { PixelIcon, type PixelIconName } from '../ui/PixelIcon';
+import { ToolButton } from '../ui/ToolButton';
+import { AssetPreviewChip } from './AssetPreviewChip';
+
+const STATUS_COLOR: Record<AssetStatus, string> = {
+  vanilla: 'var(--status-vanilla)',
+  wip: 'var(--status-wip)',
+  completed: 'var(--status-completed)',
+  ignored: 'var(--status-ignored)',
+};
+
+const TAG_LABELS: Record<TreeTagKey, string> = {
+  mediaType: 'MediaType',
+  domain: 'Domain',
+  subject: 'Subject',
+  variant: 'Variant',
+};
+
+const VIEW_MODES: { id: NavViewMode; icon: PixelIconName; title: string }[] = [
+  { id: 'explorer', icon: 'folder', title: 'File Explorer View' },
+  { id: 'plain', icon: 'list', title: 'Plain List View' },
+  { id: 'tree', icon: 'tree', title: 'Dynamic Tag Tree View' },
+  { id: 'subjects', icon: 'group', title: 'Subject Grouping View' },
+  { id: 'grid', icon: 'grid', title: 'Contact Sheet / Grid View' },
+  { id: 'issues', icon: 'alert', title: 'Issues & Validation View' },
+];
+
+interface FolderNode {
+  name: string;
+  fullPath: string;
+  folders: Map<string, FolderNode>;
+  assets: AssetEntry[];
+}
+
+function buildFolderTree(assets: AssetEntry[]): FolderNode {
+  const root: FolderNode = { name: 'root', fullPath: '', folders: new Map(), assets: [] };
+  for (const a of assets) {
+    const parts = a.path.split('/');
+    const fileName = parts.pop()!;
+    let current = root;
+    let built = '';
+    for (const part of parts) {
+      built = built ? `${built}/${part}` : part;
+      let next = current.folders.get(part);
+      if (!next) {
+        next = { name: part, fullPath: built, folders: new Map(), assets: [] };
+        current.folders.set(part, next);
+      }
+      current = next;
+    }
+    void fileName;
+    current.assets.push(a);
+  }
+  return root;
+}
+
+export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
+  const {
+    assets,
+    activePath,
+    setActivePath,
+    selectedPaths,
+    toggleSelectPath,
+    clearSelection,
+    setBatchGradingActive,
+    navMode,
+    setNavMode,
+    preferences,
+    updatePreferences,
+    setTreeTagOrder,
+    setAssetStatuses,
+    resetAssetToVanilla,
+    issues,
+  } = useProject();
+
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<AssetStatus | 'all'>('all');
+  const [onlyMismatch, setOnlyMismatch] = useState(false);
+  const [onlyAnimated, setOnlyAnimated] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['assets', 'assets/minecraft', 'assets/minecraft/textures', 'assets/minecraft/textures/block', 'root/mediaType:texture']));
+  const [dragTagIdx, setDragTagIdx] = useState<number | null>(null);
+  const [renderLimit, setRenderLimit] = useState(180);
+
+  const mismatchSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const i of issues) {
+      if (i.code === 'resolution-mismatch') s.add(i.path);
+    }
+    return s;
+  }, [issues]);
+
+  const filteredAssets = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return assets.filter((a) => {
+      if (q && !a.path.toLowerCase().includes(q) && !a.tags.subject.toLowerCase().includes(q)) {
+        return false;
+      }
+      if (statusFilter !== 'all' && a.status !== statusFilter) return false;
+      if (onlyMismatch && !mismatchSet.has(a.path)) return false;
+      if (onlyAnimated && !a.hasMcmeta) return false;
+      return true;
+    });
+  }, [assets, query, statusFilter, onlyMismatch, onlyAnimated, mismatchSet]);
+
+  const editedAssets = useMemo(
+    () => filteredAssets.filter((a) => a.edited || a.status === 'wip' || a.status === 'completed'),
+    [filteredAssets]
+  );
+  const remainingAssets = useMemo(
+    () => filteredAssets.filter((a) => !a.edited && a.status !== 'wip' && a.status !== 'completed'),
+    [filteredAssets]
+  );
+
+  const toggleExpand = (id: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const renderAssetRow = (asset: AssetEntry, indent = 0) => {
+    const isActive = activePath === asset.path;
+    const isSelected = selectedPaths.has(asset.path);
+    const fileName = asset.path.split('/').pop() ?? asset.path;
+
+    return (
+      <div
+        key={asset.path}
+        onClick={() => {
+          setBatchGradingActive(false);
+          setActivePath(asset.path);
+        }}
+        className={`h-7 pr-2 flex items-center gap-1.5 text-[11px] cursor-pointer select-none transition-colors duration-75 ${
+          isActive
+            ? 'bg-[var(--accent-muted)] text-[var(--text-primary)]'
+            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+        }`}
+        style={{
+          paddingLeft: `${8 + indent * 12}px`,
+          borderLeft: preferences.showStatusHighlights
+            ? `2px solid ${STATUS_COLOR[asset.status]}`
+            : '2px solid transparent',
+        }}
+        title={`${asset.path} [${asset.status}]`}
+      >
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onClick={(e) => e.stopPropagation()}
+          onChange={() => toggleSelectPath(asset.path, true)}
+          className="w-3 h-3 shrink-0 accent-[var(--accent)] cursor-pointer"
+        />
+        <AssetPreviewChip asset={asset} size={16} />
+        <span className="flex-1 min-w-0 truncate">{fileName}</span>
+        {asset.hasMcmeta && (
+          <span className="font-mono-tech text-[9px] text-[var(--accent)] px-0.5 border border-[var(--accent)]/40">
+            A
+          </span>
+        )}
+        {preferences.showStatusHighlights && asset.status !== 'vanilla' && (
+          <span
+            className="w-1.5 h-1.5 shrink-0 rounded-[1px]"
+            style={{ backgroundColor: STATUS_COLOR[asset.status] }}
+          />
+        )}
+      </div>
+    );
+  };
+
+  const renderFolderTree = (node: FolderNode, depth = 0): React.ReactNode => {
+    const folders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name));
+    const files = node.assets;
+
+    return (
+      <>
+        {folders.map((folder) => {
+          const isOpen = expanded.has(folder.fullPath);
+          return (
+            <div key={folder.fullPath}>
+              <div
+                onClick={() => toggleExpand(folder.fullPath)}
+                className="h-6 pr-2 flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                style={{ paddingLeft: `${8 + depth * 12}px` }}
+              >
+                <PixelIcon
+                  name={isOpen ? 'chevron-down' : 'chevron-right'}
+                  size={16}
+                  className="scale-75 text-[var(--text-muted)]"
+                />
+                <PixelIcon
+                  name={isOpen ? 'folder-open' : 'folder'}
+                  size={16}
+                  className="scale-90 text-[var(--text-muted)]"
+                />
+                <span className="truncate font-mono-tech">{folder.name}</span>
+              </div>
+              {isOpen && renderFolderTree(folder, depth + 1)}
+            </div>
+          );
+        })}
+        {files.slice(0, 160).map((f) => renderAssetRow(f, depth))}
+      </>
+    );
+  };
+
+  const renderVirtualTree = (node: VirtualTreeNode): React.ReactNode => {
+    const children = Array.from(node.children.values()).sort((a, b) =>
+      a.label.localeCompare(b.label)
+    );
+    return (
+      <>
+        {children.map((child) => {
+          const isOpen = expanded.has(child.id);
+          return (
+            <div key={child.id}>
+              <div
+                onClick={() => toggleExpand(child.id)}
+                className="h-6 pr-2 flex items-center justify-between gap-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                style={{ paddingLeft: `${8 + child.depth * 12}px` }}
+              >
+                <span className="flex items-center gap-1 min-w-0">
+                  <PixelIcon
+                    name={isOpen ? 'chevron-down' : 'chevron-right'}
+                    size={16}
+                    className="scale-75 text-[var(--text-muted)]"
+                  />
+                  <span className="truncate capitalize">{child.label}</span>
+                </span>
+                <span className="font-mono-tech text-[9px] text-[var(--text-muted)] shrink-0">
+                  {child.completedCount}/{child.totalCount}
+                </span>
+              </div>
+              {isOpen && (
+                <>
+                  {renderVirtualTree(child)}
+                  {child.assets.slice(0, 120).map((a) => renderAssetRow(a, child.depth + 1))}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </>
+    );
+  };
+
+  const handleTagDrop = (targetIdx: number) => {
+    if (dragTagIdx === null || dragTagIdx === targetIdx) return;
+    const next = [...preferences.treeTagOrder];
+    const [moved] = next.splice(dragTagIdx, 1);
+    next.splice(targetIdx, 0, moved);
+    setTreeTagOrder(next);
+    setDragTagIdx(null);
+  };
+
+  const selectedTextures = Array.from(selectedPaths).filter((p) => p.toLowerCase().endsWith('.png'));
+
+  const renderListBody = (list: AssetEntry[]) => {
+    if (navMode === 'explorer') {
+      return renderFolderTree(buildFolderTree(list));
+    }
+    if (navMode === 'plain') {
+      return (
+        <>
+          {list.slice(0, renderLimit).map((a) => renderAssetRow(a, 0))}
+          {list.length > renderLimit && (
+            <button
+              type="button"
+              onClick={() => setRenderLimit((n) => n + 200)}
+              className="w-full h-7 text-[11px] text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              Show more ({list.length - renderLimit} remaining)
+            </button>
+          )}
+        </>
+      );
+    }
+    if (navMode === 'tree') {
+      return renderVirtualTree(buildDynamicTree(list, preferences.treeTagOrder));
+    }
+    if (navMode === 'subjects') {
+      const groups = buildSubjectGroups(list);
+      return (
+        <>
+          {groups.slice(0, renderLimit).map((g) => {
+            const key = `subj:${g.subject}`;
+            const isOpen = expanded.has(key);
+            return (
+              <div key={g.subject}>
+                <div
+                  onClick={() => toggleExpand(key)}
+                  className="h-7 px-2 flex items-center justify-between gap-2 text-[11px] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <span className="flex items-center gap-1 min-w-0">
+                    <PixelIcon
+                      name={isOpen ? 'chevron-down' : 'chevron-right'}
+                      size={16}
+                      className="scale-75 text-[var(--text-muted)]"
+                    />
+                    <span className="truncate font-medium text-[var(--text-primary)]">{g.label}</span>
+                  </span>
+                  <span className="font-mono-tech text-[10px] text-[var(--text-muted)] shrink-0">
+                    {g.completedCount}/{g.totalCount}
+                  </span>
+                </div>
+                {isOpen && g.assets.map((a) => renderAssetRow(a, 1))}
+              </div>
+            );
+          })}
+        </>
+      );
+    }
+    if (navMode === 'grid') {
+      const texList = list.filter((a) => a.tags.mediaType === 'texture');
+      const sz = preferences.gridSize;
+      return (
+        <div
+          className="p-2 grid gap-1.5"
+          style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${sz + 10}px, 1fr))` }}
+        >
+          {texList.slice(0, renderLimit).map((a) => {
+            const isActive = activePath === a.path;
+            const fileName = a.path.split('/').pop()?.replace(/\.png$/i, '') ?? a.path;
+            return (
+              <button
+                key={a.path}
+                type="button"
+                onClick={() => {
+                  setBatchGradingActive(false);
+                  setActivePath(a.path);
+                }}
+                title={a.path}
+                className={`p-1 flex flex-col items-center gap-1 border rounded-[2px] cursor-pointer ${
+                  isActive
+                    ? 'bg-[var(--accent-muted)] border-[var(--accent)]'
+                    : 'bg-[var(--bg-elevated)] border-[var(--border)] hover:border-[var(--border-strong)]'
+                }`}
+                style={{
+                  borderLeftWidth: preferences.showStatusHighlights ? 2 : 1,
+                  borderLeftColor: preferences.showStatusHighlights && !isActive ? STATUS_COLOR[a.status] : undefined,
+                }}
+              >
+                <AssetPreviewChip asset={a} size={sz} />
+                <span className="w-full truncate text-[9px] font-mono-tech text-[var(--text-muted)] text-center">
+                  {fileName}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <aside
+      className="shrink-0 h-full flex flex-col bg-[var(--bg-panel)] border-r border-[var(--border)] min-h-0"
+      style={{ width }}
+    >
+      {/* 6 View Modes Strip */}
+      <div className="h-8 px-1.5 shrink-0 flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-app)]">
+        <div className="flex items-center gap-0.5">
+          {VIEW_MODES.map((m) => (
+            <ToolButton
+              key={m.id}
+              size="xs"
+              variant="ghost"
+              active={navMode === m.id}
+              title={m.title}
+              onClick={() => setNavMode(m.id)}
+              className="w-6 px-0"
+            >
+              <PixelIcon name={m.icon} size={16} />
+            </ToolButton>
+          ))}
+        </div>
+        <div className="flex items-center gap-0.5">
+          <ToolButton
+            size="xs"
+            variant="ghost"
+            active={preferences.separateEdited}
+            title="Separate Edited & Saved Resources"
+            onClick={() => updatePreferences({ separateEdited: !preferences.separateEdited })}
+            className="w-6 px-0"
+          >
+            <PixelIcon name="split" size={16} />
+          </ToolButton>
+          <ToolButton
+            size="xs"
+            variant="ghost"
+            active={preferences.showStatusHighlights}
+            title="Toggle Status Highlights"
+            onClick={() => updatePreferences({ showStatusHighlights: !preferences.showStatusHighlights })}
+            className="w-6 px-0"
+          >
+            <PixelIcon name="pin" size={16} />
+          </ToolButton>
+          <ToolButton
+            size="xs"
+            variant="ghost"
+            active={showFilters}
+            title="Filters"
+            onClick={() => setShowFilters((v) => !v)}
+            className="w-6 px-0"
+          >
+            <PixelIcon name="filter" size={16} />
+          </ToolButton>
+        </div>
+      </div>
+
+      {/* Search bar */}
+      <div className="p-1.5 shrink-0 border-b border-[var(--border)] flex items-center gap-1">
+        <div className="flex-1 flex items-center h-7 px-2 gap-1.5 bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px] focus-within:border-[var(--accent)]">
+          <PixelIcon name="search" size={16} className="text-[var(--text-muted)] scale-90" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter path or subject..."
+            className="flex-1 min-w-0 bg-transparent text-[11px] outline-none placeholder:text-[var(--text-muted)]"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <PixelIcon name="close" size={16} className="scale-75" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Filter Drawer */}
+      {showFilters && (
+        <div className="p-2 shrink-0 border-b border-[var(--border)] bg-[var(--bg-elevated)] flex flex-col gap-2">
+          <div className="flex items-center gap-1 flex-wrap">
+            {(['all', 'vanilla', 'wip', 'completed', 'ignored'] as const).map((s) => (
+              <ToolButton
+                key={s}
+                size="xs"
+                active={statusFilter === s}
+                onClick={() => setStatusFilter(s)}
+              >
+                {s}
+              </ToolButton>
+            ))}
+          </div>
+          <div className="flex items-center gap-3 text-[11px]">
+            <label className="flex items-center gap-1 cursor-pointer text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                checked={onlyMismatch}
+                onChange={(e) => setOnlyMismatch(e.target.checked)}
+                className="accent-[var(--accent)]"
+              />
+              Res mismatch
+            </label>
+            <label className="flex items-center gap-1 cursor-pointer text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                checked={onlyAnimated}
+                onChange={(e) => setOnlyAnimated(e.target.checked)}
+                className="accent-[var(--accent)]"
+              />
+              Animated
+            </label>
+          </div>
+        </div>
+      )}
+
+      {/* Draggable Priority Pills for Dynamic Tree View */}
+      {navMode === 'tree' && (
+        <div className="p-1.5 shrink-0 border-b border-[var(--border)] bg-[var(--bg-app)] flex items-center gap-1 flex-wrap">
+          {preferences.treeTagOrder.map((tag, idx) => (
+            <button
+              key={tag}
+              type="button"
+              draggable
+              onDragStart={() => setDragTagIdx(idx)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => handleTagDrop(idx)}
+              className="h-5 px-1.5 flex items-center gap-1 text-[10px] font-mono-tech bg-[var(--bg-elevated)] border border-[var(--border-strong)] rounded-[2px] cursor-grab active:cursor-grabbing hover:border-[var(--accent)]"
+            >
+              <PixelIcon name="drag" size={16} className="scale-75 text-[var(--text-muted)]" />
+              {TAG_LABELS[tag]}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Thumbnail size slider for Grid View */}
+      {navMode === 'grid' && (
+        <div className="px-2 py-1.5 shrink-0 border-b border-[var(--border)] bg-[var(--bg-app)] flex items-center gap-2">
+          <span className="text-[10px] font-mono-tech text-[var(--text-muted)]">SIZE</span>
+          <input
+            type="range"
+            min={32}
+            max={128}
+            step={8}
+            value={preferences.gridSize}
+            onChange={(e) => updatePreferences({ gridSize: Number(e.target.value) })}
+            className="studio-slider flex-1"
+          />
+          <span className="font-mono-tech text-[10px] text-[var(--text-secondary)] w-8 text-right">
+            {preferences.gridSize}px
+          </span>
+        </div>
+      )}
+
+      {/* Multi-select batch action bar */}
+      {selectedPaths.size > 0 && (
+        <div className="p-1.5 shrink-0 border-b border-[var(--border)] bg-[var(--accent-muted)] flex flex-col gap-1.5">
+          <div className="flex items-center justify-between text-[10px] font-mono-tech">
+            <span className="text-[var(--accent)] font-semibold">{selectedPaths.size} SELECTED</span>
+            <button
+              type="button"
+              onClick={clearSelection}
+              className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <ToolButton
+              size="xs"
+              onClick={() => void setAssetStatuses(Array.from(selectedPaths), 'completed')}
+            >
+              Completed
+            </ToolButton>
+            <ToolButton
+              size="xs"
+              onClick={() => void setAssetStatuses(Array.from(selectedPaths), 'ignored')}
+            >
+              Ignore
+            </ToolButton>
+            <ToolButton
+              size="xs"
+              onClick={() => void resetAssetToVanilla(Array.from(selectedPaths))}
+            >
+              Reset
+            </ToolButton>
+            {selectedTextures.length >= 2 && (
+              <ToolButton
+                size="xs"
+                variant="primary"
+                onClick={() => setBatchGradingActive(true)}
+              >
+                Batch Values
+              </ToolButton>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Body */}
+      <div className="flex-1 min-h-0 overflow-auto">
+        {navMode === 'issues' ? (
+          issues.length === 0 ? (
+            <div className="p-4 text-center text-[11px] text-[var(--text-muted)]">
+              No validation issues found.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border)]">
+              {issues.map((issue) => (
+                <button
+                  key={issue.id}
+                  type="button"
+                  onClick={() => {
+                    setBatchGradingActive(false);
+                    setActivePath(issue.path);
+                  }}
+                  className="w-full p-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={{
+                    borderLeft: `2px solid ${issue.severity === 'error' ? 'var(--danger)' : 'var(--warning)'}`,
+                  }}
+                >
+                  <div className="font-mono-tech text-[10px] text-[var(--text-primary)] truncate">
+                    {issue.path.split('/').pop()}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                    {issue.message}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )
+        ) : filteredAssets.length === 0 ? (
+          <div className="p-4 text-center text-[11px] text-[var(--text-muted)]">
+            {assets.length === 0 ? 'No assets loaded.' : 'No matching assets.'}
+          </div>
+        ) : preferences.separateEdited ? (
+          <div className="flex flex-col">
+            <div className="sticky top-0 z-10 h-6 px-2 flex items-center justify-between bg-[var(--bg-elevated)] border-b border-[var(--border)] text-[10px] font-mono-tech uppercase text-[var(--accent)]">
+              <span>Edited & Saved</span>
+              <span>{editedAssets.length}</span>
+            </div>
+            {editedAssets.length > 0 ? (
+              renderListBody(editedAssets)
+            ) : (
+              <div className="px-3 py-2 text-[10px] text-[var(--text-muted)]">No edited assets yet.</div>
+            )}
+            <div className="sticky top-0 z-10 h-6 px-2 flex items-center justify-between bg-[var(--bg-elevated)] border-y border-[var(--border)] text-[10px] font-mono-tech uppercase text-[var(--text-muted)]">
+              <span>Vanilla / Remaining</span>
+              <span>{remainingAssets.length}</span>
+            </div>
+            {renderListBody(remainingAssets)}
+          </div>
+        ) : (
+          renderListBody(filteredAssets)
+        )}
+      </div>
+    </aside>
+  );
+};

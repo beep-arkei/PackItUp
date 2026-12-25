@@ -1,0 +1,771 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AssetCategory,
+  AssetEntry,
+  AssetStatus,
+  JarRecord,
+  NavViewMode,
+  PreferencesState,
+  ProjectConfig,
+  StatusBarTelemetry,
+  StorageMode,
+  StoredBinary,
+  TreeTagKey,
+  ValidationIssue,
+} from '../core/types';
+import { DEFAULT_PREFERENCES } from '../core/types';
+import {
+  deleteJar as dbDeleteJar,
+  deleteProject as dbDeleteProject,
+  deleteProjectEdit as dbDeleteProjectEdit,
+  getAllJars,
+  getAllProjects,
+  getJarAsset,
+  getJarAssetIndex,
+  getPreferences,
+  getProjectEdits,
+  putProject,
+  putProjectEdit,
+  putProjectEditsBatch,
+  savePreferences,
+  type AssetIndexEntry,
+} from '../core/db';
+import { detectStorageMode, pickMinecraftDirectory, scanDirectoryHandleForJars } from '../core/fileAdapter';
+import { loadJarFile, mimeFromPath, readPngDimensions, type LoadProgress, type LoadedPackData } from '../core/jarLoader';
+import { classifyAssetPath } from '../core/assetMeta';
+import { validateAssets } from '../core/validation';
+import { exportMinecraftResourcePack, loadPackItUpDelta, savePackItUpDelta } from '../core/projectArchive';
+
+export type ModalId =
+  | null
+  | 'new-wizard'
+  | 'project-settings'
+  | 'preferences'
+  | 'roadmap'
+  | 'credits';
+
+export interface ToastMessage {
+  id: string;
+  text: string;
+  kind: 'info' | 'success' | 'error' | 'warning';
+}
+
+interface ProjectContextValue {
+  // Environment
+  storageMode: StorageMode;
+  minecraftDirHandle: FileSystemDirectoryHandle | null;
+  connectMinecraftFolder: () => Promise<File[]>;
+
+  // Cached JARs & projects
+  jars: JarRecord[];
+  projects: ProjectConfig[];
+  refreshLibrary: () => Promise<void>;
+  importJar: (file: File) => Promise<JarRecord | null>;
+  removeJar: (jarId: string) => Promise<void>;
+  jarLoadProgress: LoadProgress | null;
+  clearJarProgress: () => void;
+
+  // Active session
+  screen: 'launcher' | 'workspace';
+  activeProject: ProjectConfig | null;
+  assets: AssetEntry[];
+  allAssetsCount: number;
+  editsMap: Map<string, StoredBinary>;
+  activePath: string | null;
+  setActivePath: (path: string | null) => void;
+  selectedPaths: Set<string>;
+  toggleSelectPath: (path: string, additive?: boolean) => void;
+  setSelectedPaths: (paths: Set<string>) => void;
+  clearSelection: () => void;
+  batchGradingActive: boolean;
+  setBatchGradingActive: (active: boolean) => void;
+
+  // Navigation & UI
+  navMode: NavViewMode;
+  setNavMode: (mode: NavViewMode) => void;
+  activeModal: ModalId;
+  setActiveModal: (modal: ModalId) => void;
+  preferences: PreferencesState;
+  updatePreferences: (patch: Partial<PreferencesState>) => void;
+  setTreeTagOrder: (order: TreeTagKey[]) => void;
+
+  // Status telemetry & toasts
+  telemetry: StatusBarTelemetry;
+  updateTelemetry: (patch: Partial<StatusBarTelemetry>) => void;
+  toasts: ToastMessage[];
+  pushToast: (text: string, kind?: ToastMessage['kind']) => void;
+  dismissToast: (id: string) => void;
+
+  // Project CRUD
+  createProject: (config: ProjectConfig, initialPack?: LoadedPackData | null) => Promise<void>;
+  openProject: (projectId: string) => Promise<void>;
+  removeProject: (projectId: string) => Promise<void>;
+  updateActiveProject: (patch: Partial<ProjectConfig>) => Promise<void>;
+  closeToLauncher: () => void;
+
+  // Asset read/write/status
+  readAssetData: (path: string) => Promise<StoredBinary | null>;
+  readVanillaAssetData: (path: string) => Promise<StoredBinary | null>;
+  saveAssetEdit: (path: string, data: ArrayBuffer | string, options?: { markStatus?: AssetStatus; mimeType?: string }) => Promise<void>;
+  resetAssetToVanilla: (paths: string[]) => Promise<void>;
+  setAssetStatuses: (paths: string[], status: AssetStatus) => Promise<void>;
+
+  // Archive & Export
+  openPackItUpFile: (file: File) => Promise<void>;
+  saveDeltaProject: () => Promise<void>;
+  exportResourcePack: () => Promise<void>;
+  openExternalPackAsProject: (pack: LoadedPackData, mode: 'existing-overwrite' | 'existing-copy', jarId: string | null) => Promise<void>;
+
+  // Validation & progress
+  issues: ValidationIssue[];
+  progressStats: { total: number; completed: number; wip: number; ignored: number; vanilla: number; percent: number };
+  refreshTextValidation: (path: string, raw: string) => void;
+
+  // Global undo/redo hook registered by active editor
+  registerUndoRedo: (handlers: { undo?: () => void; redo?: () => void }) => void;
+  triggerUndo: () => void;
+  triggerRedo: () => void;
+}
+
+const ProjectContext = createContext<ProjectContextValue | null>(null);
+
+export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [storageMode] = useState<StorageMode>(() => detectStorageMode());
+  const [minecraftDirHandle, setMinecraftDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
+
+  const [jars, setJars] = useState<JarRecord[]>([]);
+  const [projects, setProjects] = useState<ProjectConfig[]>([]);
+  const [jarLoadProgress, setJarLoadProgress] = useState<LoadProgress | null>(null);
+
+  const [screen, setScreen] = useState<'launcher' | 'workspace'>('launcher');
+  const [activeProject, setActiveProject] = useState<ProjectConfig | null>(null);
+  const [jarIndex, setJarIndex] = useState<AssetIndexEntry[]>([]);
+  const [editsMap, setEditsMap] = useState<Map<string, StoredBinary>>(new Map());
+  const [textCache, setTextCache] = useState<Map<string, string>>(new Map());
+
+  const [activePath, setActivePath] = useState<string | null>(null);
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+  const [batchGradingActive, setBatchGradingActive] = useState(false);
+
+  const [navMode, setNavMode] = useState<NavViewMode>('explorer');
+  const [activeModal, setActiveModal] = useState<ModalId>(null);
+  const [preferences, setPreferences] = useState<PreferencesState>(DEFAULT_PREFERENCES);
+
+  const [telemetry, setTelemetry] = useState<StatusBarTelemetry>({
+    cursorX: null,
+    cursorY: null,
+    zoom: null,
+    resolution: null,
+  });
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const undoRedoRef = useRef<{ undo?: () => void; redo?: () => void }>({});
+
+  const pushToast = useCallback((text: string, kind: ToastMessage['kind'] = 'info') => {
+    const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, text, kind }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Apply theme & custom accent
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-theme', preferences.theme);
+    if (preferences.customAccent) {
+      root.style.setProperty('--accent', preferences.customAccent);
+      root.style.setProperty('--accent-hover', preferences.customAccent);
+      root.style.setProperty('--accent-muted', `${preferences.customAccent}29`);
+    } else {
+      root.style.removeProperty('--accent');
+      root.style.removeProperty('--accent-hover');
+      root.style.removeProperty('--accent-muted');
+    }
+  }, [preferences.theme, preferences.customAccent]);
+
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const [loadedJars, loadedProjects, loadedPrefs] = await Promise.all([
+        getAllJars(),
+        getAllProjects(),
+        getPreferences(),
+      ]);
+      setJars(loadedJars);
+      setProjects(loadedProjects);
+      setPreferences(loadedPrefs);
+    } catch (err) {
+      console.error('Failed loading IndexedDB library', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLibrary();
+  }, [refreshLibrary]);
+
+  const updatePreferences = useCallback((patch: Partial<PreferencesState>) => {
+    setPreferences((prev) => {
+      const next = { ...prev, ...patch };
+      void savePreferences(next);
+      return next;
+    });
+  }, []);
+
+  const setTreeTagOrder = useCallback(
+    (order: TreeTagKey[]) => {
+      updatePreferences({ treeTagOrder: order });
+    },
+    [updatePreferences]
+  );
+
+  const connectMinecraftFolder = useCallback(async (): Promise<File[]> => {
+    const handle = await pickMinecraftDirectory();
+    if (!handle) return [];
+    setMinecraftDirHandle(handle);
+    const found = await scanDirectoryHandleForJars(handle);
+    pushToast(`Connected folder "${handle.name}" (${found.length} JAR${found.length === 1 ? '' : 's'} detected).`, 'success');
+    return found;
+  }, [pushToast]);
+
+  const importJar = useCallback(
+    async (file: File): Promise<JarRecord | null> => {
+      try {
+        const record = await loadJarFile(file, (p) => setJarLoadProgress(p));
+        const all = await getAllJars();
+        setJars(all);
+        pushToast(`Cached Minecraft ${record.versionName} (pack_format ${record.packFormat}) — ${record.assetCount} assets.`, 'success');
+        setTimeout(() => setJarLoadProgress(null), 1200);
+        return record;
+      } catch (err) {
+        setJarLoadProgress(null);
+        pushToast(err instanceof Error ? err.message : 'Failed to load .jar file', 'error');
+        return null;
+      }
+    },
+    [pushToast]
+  );
+
+  const clearJarProgress = useCallback(() => setJarLoadProgress(null), []);
+
+  const removeJar = useCallback(
+    async (jarId: string) => {
+      await dbDeleteJar(jarId);
+      setJars((prev) => prev.filter((j) => j.id !== jarId));
+      pushToast('Removed cached JAR from IndexedDB.', 'info');
+    },
+    [pushToast]
+  );
+
+  const loadWorkspaceForProject = useCallback(async (proj: ProjectConfig) => {
+    const [indexRows, storedEdits] = await Promise.all([
+      proj.jarId ? getJarAssetIndex(proj.jarId) : Promise.resolve([]),
+      getProjectEdits(proj.id),
+    ]);
+    const editMap = new Map<string, StoredBinary>();
+    const newTextCache = new Map<string, string>();
+    const decoder = new TextDecoder();
+
+    for (const e of storedEdits) {
+      editMap.set(e.path, e);
+      if (e.path.endsWith('.json') || e.path.endsWith('.mcmeta') || e.path.endsWith('.txt')) {
+        try {
+          newTextCache.set(e.path, decoder.decode(e.data));
+        } catch {
+          // ignore decode error
+        }
+      }
+    }
+
+    setActiveProject(proj);
+    setJarIndex(indexRows);
+    setEditsMap(editMap);
+    setTextCache(newTextCache);
+    setActivePath(null);
+    setSelectedPaths(new Set());
+    setBatchGradingActive(false);
+    setScreen('workspace');
+  }, []);
+
+  const createProject = useCallback(
+    async (config: ProjectConfig, initialPack?: LoadedPackData | null) => {
+      const now = Date.now();
+      const customPaths = [...config.customPaths];
+      const statuses = { ...config.statuses };
+      const newEdits: StoredBinary[] = [];
+
+      if (initialPack) {
+        for (const f of initialPack.files) {
+          const cleanPath = f.path.replace(/^\/+/, '');
+          if (!customPaths.includes(cleanPath)) customPaths.push(cleanPath);
+          statuses[cleanPath] = 'completed';
+          newEdits.push({
+            key: `${config.id}::${cleanPath}`,
+            ownerId: config.id,
+            path: cleanPath,
+            data: f.data,
+            mimeType: f.mimeType,
+            width: f.width,
+            height: f.height,
+            updatedAt: now,
+          });
+        }
+      }
+
+      const finalConfig: ProjectConfig = {
+        ...config,
+        customPaths,
+        statuses,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await putProject(finalConfig);
+      if (newEdits.length > 0) {
+        await putProjectEditsBatch(newEdits);
+      }
+
+      setProjects((prev) => [finalConfig, ...prev.filter((p) => p.id !== finalConfig.id)]);
+      setActiveModal(null);
+      await loadWorkspaceForProject(finalConfig);
+      pushToast(`Created "${finalConfig.name}".`, 'success');
+    },
+    [loadWorkspaceForProject, pushToast]
+  );
+
+  const openProject = useCallback(
+    async (projectId: string) => {
+      const proj = projects.find((p) => p.id === projectId);
+      if (!proj) return;
+      await loadWorkspaceForProject(proj);
+    },
+    [projects, loadWorkspaceForProject]
+  );
+
+  const removeProject = useCallback(
+    async (projectId: string) => {
+      await dbDeleteProject(projectId);
+      setProjects((prev) => prev.filter((p) => p.id !== projectId));
+      if (activeProject?.id === projectId) {
+        setActiveProject(null);
+        setScreen('launcher');
+      }
+      pushToast('Deleted project from IndexedDB.', 'info');
+    },
+    [activeProject, pushToast]
+  );
+
+  const updateActiveProject = useCallback(
+    async (patch: Partial<ProjectConfig>) => {
+      setActiveProject((prev) => {
+        if (!prev) return null;
+        const next: ProjectConfig = { ...prev, ...patch, updatedAt: Date.now() };
+        void putProject(next);
+        setProjects((list) => [next, ...list.filter((p) => p.id !== next.id)]);
+        return next;
+      });
+    },
+    []
+  );
+
+  const closeToLauncher = useCallback(() => {
+    setActiveProject(null);
+    setActivePath(null);
+    setSelectedPaths(new Set());
+    setBatchGradingActive(false);
+    setScreen('launcher');
+    void refreshLibrary();
+  }, [refreshLibrary]);
+
+  // Build unified filtered asset list
+  const { assets, allAssetsCount } = useMemo(() => {
+    if (!activeProject) return { assets: [] as AssetEntry[], allAssetsCount: 0 };
+    const enabledSet = new Set<AssetCategory>(activeProject.enabledCategories);
+    const map = new Map<string, AssetEntry>();
+
+    // Base vanilla assets from JAR
+    for (const entry of jarIndex) {
+      const tags = classifyAssetPath(entry.path);
+      const edit = editsMap.get(entry.path);
+      const status = activeProject.statuses[entry.path] ?? (edit ? 'wip' : 'vanilla');
+      const hasMcmeta =
+        entry.path.endsWith('.png') &&
+        (editsMap.has(`${entry.path}.mcmeta`) ||
+          jarIndex.some((j) => j.path === `${entry.path}.mcmeta`));
+
+      map.set(entry.path, {
+        path: entry.path,
+        tags,
+        status,
+        edited: Boolean(edit),
+        source: edit ? 'edit' : 'vanilla',
+        width: edit?.width ?? entry.width,
+        height: edit?.height ?? entry.height,
+        sizeBytes: edit?.data.byteLength ?? entry.sizeBytes,
+        hasMcmeta,
+      });
+    }
+
+    // Custom/edited paths not in JAR
+    for (const [path, edit] of editsMap.entries()) {
+      if (map.has(path)) continue;
+      const tags = classifyAssetPath(path);
+      const status = activeProject.statuses[path] ?? 'wip';
+      map.set(path, {
+        path,
+        tags,
+        status,
+        edited: true,
+        source: 'custom',
+        width: edit.width,
+        height: edit.height,
+        sizeBytes: edit.data.byteLength,
+        hasMcmeta: path.endsWith('.png') && editsMap.has(`${path}.mcmeta`),
+      });
+    }
+
+    // Ensure pack.mcmeta is always accessible as a virtual entry
+    if (!map.has('pack.mcmeta')) {
+      const edit = editsMap.get('pack.mcmeta');
+      map.set('pack.mcmeta', {
+        path: 'pack.mcmeta',
+        tags: classifyAssetPath('pack.mcmeta'),
+        status: activeProject.statuses['pack.mcmeta'] ?? (edit ? 'completed' : 'vanilla'),
+        edited: Boolean(edit),
+        source: edit ? 'edit' : 'custom',
+        sizeBytes: edit?.data.byteLength ?? 0,
+      });
+    }
+
+    const all = Array.from(map.values());
+    const filtered = all.filter(
+      (a) => a.path === 'pack.mcmeta' || enabledSet.has(a.tags.category) || a.edited
+    );
+    filtered.sort((a, b) => a.path.localeCompare(b.path));
+    return { assets: filtered, allAssetsCount: all.length };
+  }, [activeProject, jarIndex, editsMap]);
+
+  const issues = useMemo<ValidationIssue[]>(() => {
+    if (!activeProject) return [];
+    return validateAssets(assets, activeProject.targetResolution, textCache);
+  }, [activeProject, assets, textCache]);
+
+  const progressStats = useMemo(() => {
+    let completed = 0;
+    let wip = 0;
+    let ignored = 0;
+    let vanilla = 0;
+    for (const a of assets) {
+      if (a.status === 'completed') completed++;
+      else if (a.status === 'wip') wip++;
+      else if (a.status === 'ignored') ignored++;
+      else vanilla++;
+    }
+    const denominator = Math.max(1, assets.length - ignored);
+    const percent = assets.length === 0 ? 0 : Math.round((completed / denominator) * 100);
+    return { total: assets.length, completed, wip, ignored, vanilla, percent };
+  }, [assets]);
+
+  const readVanillaAssetData = useCallback(
+    async (path: string): Promise<StoredBinary | null> => {
+      if (!activeProject?.jarId) return null;
+      const item = await getJarAsset(activeProject.jarId, path);
+      return item ?? null;
+    },
+    [activeProject]
+  );
+
+  const readAssetData = useCallback(
+    async (path: string): Promise<StoredBinary | null> => {
+      const edit = editsMap.get(path);
+      if (edit) return edit;
+      return readVanillaAssetData(path);
+    },
+    [editsMap, readVanillaAssetData]
+  );
+
+  const refreshTextValidation = useCallback((path: string, raw: string) => {
+    setTextCache((prev) => {
+      const next = new Map(prev);
+      next.set(path, raw);
+      return next;
+    });
+  }, []);
+
+  const saveAssetEdit = useCallback(
+    async (
+      path: string,
+      data: ArrayBuffer | string,
+      options?: { markStatus?: AssetStatus; mimeType?: string }
+    ) => {
+      if (!activeProject) return;
+      const buf = typeof data === 'string' ? new TextEncoder().encode(data).buffer : data;
+      const mimeType = options?.mimeType ?? mimeFromPath(path);
+      const dims = path.toLowerCase().endsWith('.png') ? readPngDimensions(buf) : null;
+
+      const record: StoredBinary = {
+        key: `${activeProject.id}::${path}`,
+        ownerId: activeProject.id,
+        path,
+        data: buf,
+        mimeType,
+        width: dims?.width,
+        height: dims?.height,
+        updatedAt: Date.now(),
+      };
+
+      await putProjectEdit(record);
+
+      setEditsMap((prev) => {
+        const next = new Map(prev);
+        next.set(path, record);
+        return next;
+      });
+
+      if (typeof data === 'string') {
+        refreshTextValidation(path, data);
+      }
+
+      const nextStatus = options?.markStatus ?? activeProject.statuses[path] ?? 'wip';
+      const customPaths = activeProject.customPaths.includes(path)
+        ? activeProject.customPaths
+        : [...activeProject.customPaths, path];
+
+      await updateActiveProject({
+        customPaths,
+        statuses: { ...activeProject.statuses, [path]: nextStatus },
+      });
+    },
+    [activeProject, updateActiveProject, refreshTextValidation]
+  );
+
+  const setAssetStatuses = useCallback(
+    async (paths: string[], status: AssetStatus) => {
+      if (!activeProject || paths.length === 0) return;
+      const nextStatuses = { ...activeProject.statuses };
+      for (const p of paths) {
+        if (status === 'vanilla') delete nextStatuses[p];
+        else nextStatuses[p] = status;
+      }
+      await updateActiveProject({ statuses: nextStatuses });
+    },
+    [activeProject, updateActiveProject]
+  );
+
+  const resetAssetToVanilla = useCallback(
+    async (paths: string[]) => {
+      if (!activeProject || paths.length === 0) return;
+      const nextStatuses = { ...activeProject.statuses };
+      const nextCustom = activeProject.customPaths.filter((p) => !paths.includes(p));
+
+      for (const p of paths) {
+        await dbDeleteProjectEdit(activeProject.id, p);
+        delete nextStatuses[p];
+      }
+
+      setEditsMap((prev) => {
+        const next = new Map(prev);
+        for (const p of paths) next.delete(p);
+        return next;
+      });
+      setTextCache((prev) => {
+        const next = new Map(prev);
+        for (const p of paths) next.delete(p);
+        return next;
+      });
+
+      await updateActiveProject({ statuses: nextStatuses, customPaths: nextCustom });
+      pushToast(`Reset ${paths.length} asset${paths.length === 1 ? '' : 's'} to Vanilla.`, 'info');
+    },
+    [activeProject, updateActiveProject, pushToast]
+  );
+
+  const toggleSelectPath = useCallback((path: string, additive = false) => {
+    setSelectedPaths((prev) => {
+      const next = new Set(additive ? prev : []);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+
+  const clearSelection = useCallback(() => setSelectedPaths(new Set()), []);
+
+  const updateTelemetry = useCallback((patch: Partial<StatusBarTelemetry>) => {
+    setTelemetry((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const openPackItUpFile = useCallback(
+    async (file: File) => {
+      try {
+        const { project, edits } = await loadPackItUpDelta(file);
+        await putProject(project);
+        if (edits.length > 0) await putProjectEditsBatch(edits);
+        setProjects((prev) => [project, ...prev.filter((p) => p.id !== project.id)]);
+        await loadWorkspaceForProject(project);
+        const hasJar = project.jarId ? jars.some((j) => j.id === project.jarId) : true;
+        if (!hasJar) {
+          pushToast(`Opened "${project.name}". Base JAR not found locally — load Minecraft ${project.versionName} .jar to view untouched vanilla assets.`, 'warning');
+        } else {
+          pushToast(`Opened "${project.name}" (${edits.length} edited files).`, 'success');
+        }
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Failed to open .packitup archive', 'error');
+      }
+    },
+    [jars, loadWorkspaceForProject, pushToast]
+  );
+
+  const openExternalPackAsProject = useCallback(
+    async (
+      pack: LoadedPackData,
+      mode: 'existing-overwrite' | 'existing-copy',
+      jarId: string | null
+    ) => {
+      const jar = jars.find((j) => j.id === jarId);
+      const id = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const config: ProjectConfig = {
+        id,
+        name: mode === 'existing-copy' ? `${pack.name} (Copy)` : pack.name,
+        description: 'Imported resource pack',
+        versionName: jar?.versionName ?? '1.21.4',
+        packFormat: jar?.packFormat ?? 46,
+        minFormat: jar?.minFormat,
+        maxFormat: jar?.maxFormat,
+        targetResolution: 16,
+        enabledCategories: ['blocks', 'items', 'entities', 'particles', 'gui', 'environment', 'sounds', 'music', 'models', 'lang'],
+        baseMode: mode,
+        jarId,
+        packIconBase64: pack.packIconBase64 ?? null,
+        statuses: {},
+        customPaths: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        sourcePackName: pack.name,
+      };
+      await createProject(config, pack);
+    },
+    [jars, createProject]
+  );
+
+  const saveDeltaProject = useCallback(async () => {
+    if (!activeProject) return;
+    try {
+      await savePackItUpDelta(activeProject, editsMap);
+      pushToast(`Saved ${activeProject.name}.packitup (${editsMap.size} delta files).`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to save .packitup', 'error');
+    }
+  }, [activeProject, editsMap, pushToast]);
+
+  const exportResourcePack = useCallback(async () => {
+    if (!activeProject) return;
+    try {
+      const res = await exportMinecraftResourcePack(
+        activeProject,
+        editsMap,
+        storageMode,
+        minecraftDirHandle
+      );
+      if (res.method === 'fsa') {
+        pushToast(`Exported ${res.fileCount} files directly to ${res.location}.`, 'success');
+      } else {
+        pushToast(`Downloaded ${res.location} (${res.fileCount} files).`, 'success');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to export resource pack', 'error');
+    }
+  }, [activeProject, editsMap, storageMode, minecraftDirHandle, pushToast]);
+
+  // Global keyboard shortcut: Ctrl+S to save .packitup delta
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && screen === 'workspace' && activeProject) {
+        e.preventDefault();
+        void saveDeltaProject();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screen, activeProject, saveDeltaProject]);
+
+  const registerUndoRedo = useCallback((handlers: { undo?: () => void; redo?: () => void }) => {
+    undoRedoRef.current = handlers;
+  }, []);
+
+  const triggerUndo = useCallback(() => undoRedoRef.current.undo?.(), []);
+  const triggerRedo = useCallback(() => undoRedoRef.current.redo?.(), []);
+
+  return (
+    <ProjectContext.Provider
+      value={{
+        storageMode,
+        minecraftDirHandle,
+        connectMinecraftFolder,
+        jars,
+        projects,
+        refreshLibrary,
+        importJar,
+        removeJar,
+        jarLoadProgress,
+        clearJarProgress,
+        screen,
+        activeProject,
+        assets,
+        allAssetsCount,
+        editsMap,
+        activePath,
+        setActivePath,
+        selectedPaths,
+        toggleSelectPath,
+        setSelectedPaths,
+        clearSelection,
+        batchGradingActive,
+        setBatchGradingActive,
+        navMode,
+        setNavMode,
+        activeModal,
+        setActiveModal,
+        preferences,
+        updatePreferences,
+        setTreeTagOrder,
+        telemetry,
+        updateTelemetry,
+        toasts,
+        pushToast,
+        dismissToast,
+        createProject,
+        openProject,
+        removeProject,
+        updateActiveProject,
+        closeToLauncher,
+        readAssetData,
+        readVanillaAssetData,
+        saveAssetEdit,
+        resetAssetToVanilla,
+        setAssetStatuses,
+        openPackItUpFile,
+        saveDeltaProject,
+        exportResourcePack,
+        openExternalPackAsProject,
+        issues,
+        progressStats,
+        refreshTextValidation,
+        registerUndoRedo,
+        triggerUndo,
+        triggerRedo,
+      }}
+    >
+      {children}
+    </ProjectContext.Provider>
+  );
+};
+
+export function useProject(): ProjectContextValue {
+  const ctx = useContext(ProjectContext);
+  if (!ctx) throw new Error('useProject must be used inside ProjectProvider');
+  return ctx;
+}
