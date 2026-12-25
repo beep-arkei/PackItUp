@@ -241,6 +241,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const prevUpdaterStateRef = useRef<string | null>(null);
 
   const undoRedoRef = useRef<{ undo?: () => void; redo?: () => void }>({});
+  const pendingDeletesRef = useRef<Set<string>>(new Set());
 
   const pushToast = useCallback((text: string, kind: ToastMessage['kind'] = 'info') => {
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -986,6 +987,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       for (const p of paths) {
         await dbDeleteProjectEdit(activeProject.id, p);
         delete nextStatuses[p];
+        pendingDeletesRef.current.add(p.replace(/\\/g, '/').replace(/^\/+/, ''));
       }
 
       setEditsMap((prev) => {
@@ -1001,7 +1003,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       await updateActiveProject({ statuses: nextStatuses, customPaths: nextCustom });
       setHasUnsavedChanges(true);
-      pushToast(`Reset ${paths.length} asset${paths.length === 1 ? '' : 's'} to Vanilla.`, 'info');
+      pushToast(`Repaired ${paths.length} asset${paths.length === 1 ? '' : 's'} back to Vanilla. Push to Game to update Minecraft.`, 'info');
     },
     [activeProject, updateActiveProject, pushToast]
   );
@@ -1151,6 +1153,13 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const prevSnap = options?.forceFull ? {} : loadPushSnapshot(activeProject.id, safeName);
         let plan = computeDeltaSyncPlan(output, prevSnap, Boolean(options?.forceFull));
 
+        // Guarantee any recently repaired (reset to Vanilla) files are removed from resourcepacks/
+        const forcedDeletes = Array.from(pendingDeletesRef.current).filter((p) => !output.has(p));
+        if (forcedDeletes.length > 0) {
+          const deleteSet = new Set([...plan.toDelete, ...forcedDeletes]);
+          plan = { ...plan, toDelete: Array.from(deleteSet) };
+        }
+
         const bridge = getDesktopBridge();
 
         // 1. Native Windows Desktop Mode (uncompressed delta sync + optional Win32 F3 + T reload)
@@ -1193,6 +1202,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
 
           savePushSnapshot(activeProject.id, safeName, plan.nextSnapshot);
+          pendingDeletesRef.current.clear();
           const changedTotal = syncRes.writtenCount + syncRes.deletedCount;
           const fileWord = changedTotal === 1 ? 'file' : 'files';
 
@@ -1249,6 +1259,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
             plan.toDelete
           );
           savePushSnapshot(activeProject.id, safeName, plan.nextSnapshot);
+          pendingDeletesRef.current.clear();
           const changedTotal = syncRes.writtenCount + syncRes.deletedCount;
           const fileWord = changedTotal === 1 ? 'file' : 'files';
           const msg = `Synced ${changedTotal} ${fileWord} — press F3 + T in Minecraft`;

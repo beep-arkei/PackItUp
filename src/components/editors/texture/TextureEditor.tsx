@@ -8,6 +8,7 @@ import { Texture3DPreview } from './Texture3DPreview';
 import { PixelizeModal } from './PixelizeModal';
 import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
 import { computeRecommendedDimensions } from '../../../core/pixelize';
+import { decodePngRgba, encodePngRgba, hasZeroAlphaRgbPixels, isCompletelyBlankRgba } from '../../../core/pngCodec';
 import { getDesktopBridge, isDesktopApp } from '../../../core/desktopBridge';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
@@ -53,6 +54,8 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   const [show3D, setShow3D] = useState(false); // Collapsed by default to save GPU resources
   const [loading, setLoading] = useState(true);
   const [imageData, setImageData] = useState<ImageData | null>(null);
+  const [hasZeroAlphaRgb, setHasZeroAlphaRgb] = useState(false);
+  const [isDamagedBlank, setIsDamagedBlank] = useState(false);
   const [dims, setDims] = useState({ width: 16, height: 16 });
   const [vanillaDims, setVanillaDims] = useState<{ width: number; height: number } | null>(null);
   const [mcmetaRaw, setMcmetaRaw] = useState<string | null>(null);
@@ -143,16 +146,59 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           return;
         }
         try {
-          const canvas = await decodeImageBufferToCanvas(bin.data, bin.mimeType);
+          // Prefer exact straight-alpha PNG decode so alpha=0 RGB pixels (enderman_eyes.png) are preserved
+          const decodedPng = bin.path.toLowerCase().endsWith('.png')
+            ? await decodePngRgba(bin.data)
+            : null;
+
           if (cancelled) return;
-          const ctx = canvas.getContext('2d')!;
-          setDims({ width: canvas.width, height: canvas.height });
-          setImageData(ctx.getImageData(0, 0, canvas.width, canvas.height));
-          if (!vanillaBin?.width && !vanillaBin?.height) {
-            setVanillaDims({ width: canvas.width, height: canvas.height });
+
+          if (decodedPng) {
+            const imgData = new ImageData(
+              new Uint8ClampedArray(decodedPng.data.buffer as ArrayBuffer),
+              decodedPng.width,
+              decodedPng.height
+            );
+            const canvas = document.createElement('canvas');
+            canvas.width = decodedPng.width;
+            canvas.height = decodedPng.height;
+            canvas.getContext('2d')!.putImageData(imgData, 0, 0);
+
+            setDims({ width: decodedPng.width, height: decodedPng.height });
+            setImageData(imgData);
+            setHasZeroAlphaRgb(decodedPng.hasZeroAlphaRgb);
+            if (!vanillaBin?.width && !vanillaBin?.height) {
+              setVanillaDims({ width: decodedPng.width, height: decodedPng.height });
+            }
+
+            // Detect edited textures that were wiped blank while vanilla has real pixels
+            let damaged = false;
+            if (isCompletelyBlankRgba(decodedPng.data) && vanillaBin && bin.ownerId !== vanillaBin.ownerId) {
+              const vanDecoded = await decodePngRgba(vanillaBin.data);
+              if (vanDecoded && !isCompletelyBlankRgba(vanDecoded.data)) {
+                damaged = true;
+              }
+            }
+            setIsDamagedBlank(damaged);
+
+            liveCanvasRef.current = canvas;
+            setLiveCanvasSnapshot(canvas);
+          } else {
+            const canvas = await decodeImageBufferToCanvas(bin.data, bin.mimeType);
+            if (cancelled) return;
+            const ctx = canvas.getContext('2d')!;
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            setDims({ width: canvas.width, height: canvas.height });
+            setImageData(imgData);
+            setHasZeroAlphaRgb(hasZeroAlphaRgbPixels(imgData.data));
+            setIsDamagedBlank(false);
+            if (!vanillaBin?.width && !vanillaBin?.height) {
+              setVanillaDims({ width: canvas.width, height: canvas.height });
+            }
+            liveCanvasRef.current = canvas;
+            setLiveCanvasSnapshot(canvas);
           }
-          liveCanvasRef.current = canvas;
-          setLiveCanvasSnapshot(canvas);
+
           if (mcmetaBin) {
             setMcmetaRaw(new TextDecoder().decode(mcmetaBin.data));
           } else {
@@ -277,10 +323,20 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   }, [show3D, mode]);
 
   const handleSave = async () => {
-    if (!liveCanvasRef.current) return;
-    const buf = await canvasToPngBuffer(liveCanvasRef.current);
+    // Use lossless straight-alpha PNG encoder when saving from Pixel Art mode
+    let buf: ArrayBuffer;
+    const straightImg = mode === 'pixel' ? pixelCanvasRef.current?.getCompositeImageData() : null;
+    if (straightImg) {
+      buf = await encodePngRgba(straightImg.width, straightImg.height, straightImg.data);
+      setHasZeroAlphaRgb(hasZeroAlphaRgbPixels(straightImg.data));
+      setIsDamagedBlank(false);
+    } else if (liveCanvasRef.current) {
+      buf = await canvasToPngBuffer(liveCanvasRef.current);
+    } else {
+      return;
+    }
     await saveAssetEdit(path, buf, { markStatus: assetEntry?.status === 'completed' ? 'completed' : 'wip', mimeType: 'image/png' });
-    pushToast(`Saved ${path.split('/').pop()}.`, 'success');
+    pushToast(`Saved ${path.split('/').pop()} (straight-alpha lossless PNG).`, 'success');
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -486,8 +542,14 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           </select>
 
           {assetEntry?.edited && (
-            <ToolButton size="xs" variant="ghost" onClick={() => void resetAssetToVanilla([path])}>
-              Reset
+            <ToolButton
+              size="xs"
+              variant="ghost"
+              title="Repair texture by restoring its untouched vanilla version"
+              onClick={() => void resetAssetToVanilla([path])}
+            >
+              <PixelIcon name="refresh" size={16} />
+              Repair (Vanilla)
             </ToolButton>
           )}
           <ToolButton size="xs" variant="primary" onClick={() => void handleSave()}>
@@ -496,6 +558,26 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           </ToolButton>
         </div>
       </div>
+
+      {/* Emissive straight-alpha notice & damaged texture repair strip */}
+      {isDamagedBlank && assetEntry?.edited && (
+        <div className="px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 bg-[var(--danger-muted)] border-b border-[var(--danger)]/50 text-[11px] text-[var(--danger)]">
+          <span>
+            This edited texture is completely blank while vanilla has pixel data. Click Repair to restore it.
+          </span>
+          <ToolButton size="xs" variant="primary" onClick={() => void resetAssetToVanilla([path])}>
+            <PixelIcon name="refresh" size={16} />
+            Repair (Restore Vanilla)
+          </ToolButton>
+        </div>
+      )}
+      {!isDamagedBlank && (hasZeroAlphaRgb || path.toLowerCase().includes('_eyes.png')) && (
+        <div className="px-3 py-1 shrink-0 flex items-center justify-between gap-2 bg-[var(--accent-muted)] border-b border-[var(--accent)]/40 text-[10px] text-[var(--text-primary)]">
+          <span>
+            Straight-alpha preservation active: Minecraft emissive textures (like <span className="font-mono-tech">enderman_eyes.png</span>) store glowing RGB at <span className="font-mono-tech">alpha = 0</span>. PackItUp preserves those pixels losslessly on load &amp; save.
+          </span>
+        </div>
+      )}
 
       {/* Main Editor Mode */}
       <div className="flex-1 min-h-0 flex flex-col">
@@ -506,6 +588,8 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             width={dims.width}
             height={dims.height}
             initialImageData={imageData}
+            initialHasZeroAlphaRgb={hasZeroAlphaRgb}
+            isEmissiveEyes={path.toLowerCase().includes('_eyes.png')}
             onCompositeChange={handleCompositeChange}
             onTelemetry={updateTelemetry}
             onRegisterUndoRedo={registerUndoRedo}

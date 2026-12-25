@@ -578,8 +578,10 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
             <ToolButton
               size="xs"
               onClick={() => void resetAssetToVanilla(Array.from(selectedPaths))}
+              title="Repair selected assets by restoring their untouched vanilla versions"
             >
-              Reset
+              <PixelIcon name="refresh" size={16} />
+              Repair (Vanilla)
             </ToolButton>
             {selectedTextures.length >= 2 && (
               <ToolButton
@@ -690,7 +692,16 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
             { label: 'Mark WIP', action: () => void setAssetStatuses([ctxMenu.asset.path], 'wip') },
             { label: 'Mark Ignored', action: () => void setAssetStatuses([ctxMenu.asset.path], 'ignored') },
             ...(ctxMenu.asset.edited
-              ? [{ divider: true }, { label: 'Reset to Vanilla', action: () => void resetAssetToVanilla([ctxMenu.asset.path]) }]
+              ? [
+                  { divider: true },
+                  {
+                    label:
+                      ctxMenu.asset.tags.mediaType === 'texture'
+                        ? 'Repair Texture (Restore Vanilla)'
+                        : 'Restore Vanilla',
+                    action: () => void resetAssetToVanilla([ctxMenu.asset.path]),
+                  },
+                ]
               : []),
           ].map((item, idx) =>
             'divider' in item && item.divider ? (

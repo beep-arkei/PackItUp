@@ -22,12 +22,15 @@ export interface PixelArtCanvasHandle {
   replaceAllWithUndo: (imgData: ImageData) => void;
   addLayerWithUndo: (imgData: ImageData, name?: string) => void;
   getActiveLayerCanvas: () => HTMLCanvasElement | null;
+  getCompositeImageData: () => ImageData | null;
 }
 
 interface PixelArtCanvasProps {
   width: number;
   height: number;
   initialImageData: ImageData | null;
+  initialHasZeroAlphaRgb?: boolean;
+  isEmissiveEyes?: boolean;
   onCompositeChange: (canvas: HTMLCanvasElement) => void;
   onTelemetry: (patch: { cursorX?: number | null; cursorY?: number | null; zoom?: number | null; resolution?: string | null }) => void;
   onRegisterUndoRedo: (handlers: { undo?: () => void; redo?: () => void }) => void;
@@ -106,28 +109,67 @@ function extractMatchingLayerData(
   return new Uint8ClampedArray(expectedLen);
 }
 
-function compositeLayersToCanvas(layers: PixelLayer[], width: number, height: number): HTMLCanvasElement {
+function compositeLayersStraightRgba(
+  layers: PixelLayer[],
+  width: number,
+  height: number
+): Uint8ClampedArray {
   const safeW = Math.max(1, Math.floor(width));
   const safeH = Math.max(1, Math.floor(height));
   const expectedLen = safeW * safeH * 4;
-  const out = document.createElement('canvas');
-  out.width = safeW;
-  out.height = safeH;
-  const ctx = out.getContext('2d')!;
-  const temp = document.createElement('canvas');
-  temp.width = safeW;
-  temp.height = safeH;
-  const tctx = temp.getContext('2d')!;
+  const out = new Uint8ClampedArray(expectedLen);
 
+  let wroteFirstVisible = false;
   for (const layer of layers) {
     if (!layer.visible || layer.opacity <= 0) continue;
     if (layer.data.length !== expectedLen) continue;
-    const img = new ImageData(new Uint8ClampedArray(layer.data), safeW, safeH);
-    tctx.putImageData(img, 0, 0);
-    ctx.globalAlpha = layer.opacity / 100;
-    ctx.drawImage(temp, 0, 0);
+    const layerOp = Math.max(0, Math.min(1, layer.opacity / 100));
+
+    if (!wroteFirstVisible && layerOp >= 0.999) {
+      // Preserve base layer verbatim including alpha=0 RGB pixels (enderman_eyes.png, etc.)
+      out.set(layer.data);
+      wroteFirstVisible = true;
+      continue;
+    }
+
+    wroteFirstVisible = true;
+    const src = layer.data;
+    for (let i = 0; i < expectedLen; i += 4) {
+      const sa = (src[i + 3] / 255) * layerOp;
+      const sr = src[i];
+      const sg = src[i + 1];
+      const sb = src[i + 2];
+
+      if (sa <= 0) {
+        // Only copy hidden alpha=0 RGB if destination is still completely empty
+        if (out[i + 3] === 0 && out[i] === 0 && out[i + 1] === 0 && out[i + 2] === 0 && (sr | sg | sb) > 0) {
+          out[i] = sr;
+          out[i + 1] = sg;
+          out[i + 2] = sb;
+        }
+        continue;
+      }
+
+      const da = out[i + 3] / 255;
+      const outA = sa + da * (1 - sa);
+      if (outA <= 0) continue;
+      out[i] = Math.round((sr * sa + out[i] * da * (1 - sa)) / outA);
+      out[i + 1] = Math.round((sg * sa + out[i + 1] * da * (1 - sa)) / outA);
+      out[i + 2] = Math.round((sb * sa + out[i + 2] * da * (1 - sa)) / outA);
+      out[i + 3] = Math.round(outA * 255);
+    }
   }
-  ctx.globalAlpha = 1;
+  return out;
+}
+
+function compositeLayersToCanvas(layers: PixelLayer[], width: number, height: number): HTMLCanvasElement {
+  const safeW = Math.max(1, Math.floor(width));
+  const safeH = Math.max(1, Math.floor(height));
+  const out = document.createElement('canvas');
+  out.width = safeW;
+  out.height = safeH;
+  const rgba = compositeLayersStraightRgba(layers, safeW, safeH);
+  out.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer), safeW, safeH), 0, 0);
   return out;
 }
 
@@ -135,6 +177,8 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
   width,
   height,
   initialImageData,
+  initialHasZeroAlphaRgb = false,
+  isEmissiveEyes = false,
   onCompositeChange,
   onTelemetry,
   onRegisterUndoRedo,
@@ -173,6 +217,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
   const [mirrorY, setMirrorY] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [rectFilled, setRectFilled] = useState(false);
+  const [revealZeroAlphaRgb, setRevealZeroAlphaRgb] = useState(initialHasZeroAlphaRgb || isEmissiveEyes);
 
   const [zoom, setZoom] = useState(() =>
     Math.min(3200, Math.max(25, Math.round((320 / Math.max(1, width, height)) * 100)))
@@ -237,20 +282,37 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
 
   // Re-composite to display canvas & emit parent update
   useEffect(() => {
-    const expectedLen = Math.max(1, Math.floor(width)) * Math.max(1, Math.floor(height)) * 4;
+    const safeW = Math.max(1, Math.floor(width));
+    const safeH = Math.max(1, Math.floor(height));
+    const expectedLen = safeW * safeH * 4;
     if (expectedLen <= 0 || layers.length === 0 || layers.some((l) => l.data.length !== expectedLen)) {
       return;
     }
-    const comp = compositeLayersToCanvas(layers, width, height);
+    const rawRgba = compositeLayersStraightRgba(layers, safeW, safeH);
+    const comp = document.createElement('canvas');
+    comp.width = safeW;
+    comp.height = safeH;
+
+    // Build visual display buffer (optionally revealing A=0 RGB pixels for emissive eyes)
+    const dispRgba = new Uint8ClampedArray(rawRgba);
+    if (revealZeroAlphaRgb) {
+      for (let i = 0; i < dispRgba.length; i += 4) {
+        if (dispRgba[i + 3] === 0 && (dispRgba[i] > 0 || dispRgba[i + 1] > 0 || dispRgba[i + 2] > 0)) {
+          dispRgba[i + 3] = 255;
+        }
+      }
+    }
+    comp.getContext('2d')!.putImageData(new ImageData(dispRgba, safeW, safeH), 0, 0);
+
     const disp = displayCanvasRef.current;
     if (disp) {
       const ctx = disp.getContext('2d')!;
       ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, width, height);
+      ctx.clearRect(0, 0, safeW, safeH);
       ctx.drawImage(comp, 0, 0);
     }
     onCompositeChange(comp);
-  }, [layers, width, height, onCompositeChange]);
+  }, [layers, width, height, revealZeroAlphaRgb, onCompositeChange]);
 
   // Extracted swatches from current texture
   const extractedSwatches = useMemo(() => {
@@ -349,6 +411,14 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
         c.height = height;
         c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(active.data), width, height), 0, 0);
         return c;
+      },
+      getCompositeImageData: () => {
+        const safeW = Math.max(1, Math.floor(width));
+        const safeH = Math.max(1, Math.floor(height));
+        const expectedLen = safeW * safeH * 4;
+        if (layers.length === 0 || layers.some((l) => l.data.length !== expectedLen)) return null;
+        const rgba = compositeLayersStraightRgba(layers, safeW, safeH);
+        return new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer), safeW, safeH);
       },
     }),
     [layers, activeLayerId, width, height, pushUndo]
@@ -1005,6 +1075,17 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
           {tool === 'rect' && (
             <ToolButton size="xs" active={rectFilled} onClick={() => setRectFilled((v) => !v)}>
               {rectFilled ? 'Filled' : 'Outline'}
+            </ToolButton>
+          )}
+          {(initialHasZeroAlphaRgb || isEmissiveEyes) && (
+            <ToolButton
+              size="xs"
+              active={revealZeroAlphaRgb}
+              title="Visually show hidden RGB pixels stored at alpha=0 (additive emissive eyes like enderman_eyes.png)"
+              onClick={() => setRevealZeroAlphaRgb((v) => !v)}
+            >
+              <PixelIcon name={revealZeroAlphaRgb ? 'eye' : 'eye-off'} size={16} />
+              Show Hidden RGB
             </ToolButton>
           )}
           <div className="flex items-center gap-1 text-[10px] font-mono-tech">
