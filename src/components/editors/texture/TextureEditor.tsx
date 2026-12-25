@@ -60,8 +60,18 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   // Pixelize modal state
   const [pixelizeState, setPixelizeState] = useState<{
     sourceCanvas: HTMLCanvasElement;
+    existingCanvas: HTMLCanvasElement | null;
     isFromImport: boolean;
   } | null>(null);
+
+  const cloneCanvasSnapshot = (src: HTMLCanvasElement | null): HTMLCanvasElement | null => {
+    if (!src || src.width <= 0 || src.height <= 0) return null;
+    const copy = document.createElement('canvas');
+    copy.width = src.width;
+    copy.height = src.height;
+    copy.getContext('2d')!.drawImage(src, 0, 0);
+    return copy;
+  };
 
   // Open in Paint live-sync session
   const [paintSessionId, setPaintSessionId] = useState<string | null>(null);
@@ -93,7 +103,11 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
       const packRes = activeProject?.targetResolution ?? 16;
       const expected = computeRecommendedDimensions(vanillaDims, dims, packRes);
       if (canvas.width !== expected.width || canvas.height !== expected.height) {
-        setPixelizeState({ sourceCanvas: canvas, isFromImport: true });
+        setPixelizeState({
+          sourceCanvas: canvas,
+          existingCanvas: cloneCanvasSnapshot(liveCanvasRef.current),
+          isFromImport: true,
+        });
       } else {
         applyRawCanvas(canvas, `Imported ${sourceLabel}. Click Save Edit to store.`);
       }
@@ -292,7 +306,11 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   const openPixelizeForCurrent = () => {
     const src = pixelCanvasRef.current?.getActiveLayerCanvas() ?? liveCanvasRef.current;
     if (!src) return;
-    setPixelizeState({ sourceCanvas: src, isFromImport: false });
+    setPixelizeState({
+      sourceCanvas: src,
+      existingCanvas: cloneCanvasSnapshot(liveCanvasRef.current),
+      isFromImport: false,
+    });
   };
 
   const resolveSiblingTexture = useCallback(
@@ -508,6 +526,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
       {pixelizeState && (
         <PixelizeModal
           sourceCanvas={pixelizeState.sourceCanvas}
+          existingCanvas={pixelizeState.existingCanvas}
           vanillaDims={vanillaDims}
           currentDims={dims}
           packResolution={activeProject.targetResolution}
