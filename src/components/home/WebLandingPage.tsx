@@ -24,7 +24,7 @@ const COMPARISON_ROWS: { label: string; web: string; desktop: string }[] = [
 ];
 
 export const WebLandingPage: React.FC = () => {
-  const { navigateToApp, setActiveModal } = useProject();
+  const { navigateToApp, setActiveModal, openHelpCenter } = useProject();
   const { release, setupAsset, portableAsset } = useLatestRelease(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [tagDemo, setTagDemo] = useState(TAG_ORDER_DEMO);
@@ -62,6 +62,13 @@ export const WebLandingPage: React.FC = () => {
               <a href="#roadmap" className="hover:text-[#f4f4f5] transition-colors">
                 Roadmap
               </a>
+              <button
+                type="button"
+                onClick={() => openHelpCenter('quick-start')}
+                className="hover:text-[#f4f4f5] transition-colors cursor-pointer"
+              >
+                Help &amp; Guides
+              </button>
               <a
                 href={GITHUB_REPO_URL}
                 target="_blank"
@@ -109,6 +116,16 @@ export const WebLandingPage: React.FC = () => {
             <a href="#roadmap" onClick={() => setMobileMenuOpen(false)} className="text-xs py-1 text-[#a1a1aa]">
               Roadmap
             </a>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                openHelpCenter('quick-start');
+              }}
+              className="text-xs py-1 text-left text-[#a1a1aa] cursor-pointer"
+            >
+              Help &amp; Guides
+            </button>
             <div className="pt-2 border-t border-[#2e2e33] flex flex-col gap-2">
               <ToolButton variant="primary" size="md" className="w-full" onClick={navigateToApp}>
                 Launch Web Studio
@@ -429,7 +446,10 @@ export const WebLandingPage: React.FC = () => {
             <a href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer" className="hover:text-[#f4f4f5]">
               Releases
             </a>
-            <button type="button" onClick={() => setActiveModal('shortcuts')} className="hover:text-[#f4f4f5] cursor-pointer">
+            <button type="button" onClick={() => openHelpCenter('quick-start')} className="hover:text-[#f4f4f5] cursor-pointer">
+              Help &amp; Guides
+            </button>
+            <button type="button" onClick={() => openHelpCenter('shortcuts')} className="hover:text-[#f4f4f5] cursor-pointer">
               Shortcuts
             </button>
             <button type="button" onClick={() => setActiveModal('credits')} className="hover:text-[#f4f4f5] cursor-pointer">

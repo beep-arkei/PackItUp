@@ -29,6 +29,7 @@ export const TopMenuBar: React.FC = () => {
     openExternalPackAsProject,
     closeToLauncher,
     setActiveModal,
+    openHelpCenter,
     importJar,
     navMode,
     setNavMode,
@@ -132,11 +133,14 @@ export const TopMenuBar: React.FC = () => {
       { label: 'Themes & Accent Color...', action: () => setActiveModal('preferences') },
     ],
     Help: [
+      { label: 'Help Center', shortcut: 'F1', action: () => openHelpCenter('quick-start') },
+      { label: 'Live Reload Setup', action: () => openHelpCenter('live-reload') },
+      { label: 'Keyboard Shortcuts', action: () => openHelpCenter('shortcuts') },
+      { label: 'FAQs', action: () => openHelpCenter('faqs') },
+      { divider: true },
       ...(!isDesktop
         ? [{ label: 'Download Windows App (.exe)...', action: () => setActiveModal('windows-download') }, { divider: true }]
         : []),
-      { label: 'Live Reload Guide...', action: () => setActiveModal('live-reload-guide') },
-      { label: 'Keyboard Shortcuts...', action: () => setActiveModal('shortcuts') },
       { label: 'Roadmap...', action: () => setActiveModal('roadmap') },
       { label: 'Credits...', action: () => setActiveModal('credits') },
     ],

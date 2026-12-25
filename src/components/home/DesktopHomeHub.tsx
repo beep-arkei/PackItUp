@@ -40,6 +40,7 @@ export const DesktopHomeHub: React.FC = () => {
     openProject,
     removeProject,
     setActiveModal,
+    openHelpCenter,
     pushToast,
   } = useProject();
 
@@ -376,7 +377,10 @@ export const DesktopHomeHub: React.FC = () => {
       {/* Compact Utility Footer */}
       <div className="h-8 px-4 shrink-0 flex items-center justify-between bg-[var(--bg-panel)] border-t border-[var(--border)]">
         <div className="flex items-center gap-1">
-          <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('shortcuts')}>
+          <ToolButton variant="ghost" size="xs" onClick={() => openHelpCenter('quick-start')}>
+            Help &amp; Guides
+          </ToolButton>
+          <ToolButton variant="ghost" size="xs" onClick={() => openHelpCenter('shortcuts')}>
             Shortcuts
           </ToolButton>
           <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('preferences')}>

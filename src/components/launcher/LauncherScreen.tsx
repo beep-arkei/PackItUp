@@ -34,6 +34,7 @@ export const LauncherScreen: React.FC = () => {
     openPackItUpFile,
     openExternalPackAsProject,
     setActiveModal,
+    openHelpCenter,
     pushToast,
   } = useProject();
 
@@ -153,6 +154,9 @@ export const LauncherScreen: React.FC = () => {
               Windows App (.exe)
             </ToolButton>
           )}
+          <ToolButton variant="ghost" size="xs" onClick={() => openHelpCenter('quick-start')}>
+            Help &amp; Guides
+          </ToolButton>
           <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('preferences')}>
             Preferences
           </ToolButton>

@@ -36,6 +36,7 @@ import { loadJarFile, base64ToArrayBuffer, mimeFromPath, readPngDimensions, type
 import { buildPackMcmeta } from '../core/minecraftVersions';
 import { computeDeltaSyncPlan, loadPushSnapshot, savePushSnapshot } from '../core/deltaSync';
 import { classifyAssetPath } from '../core/assetMeta';
+import type { HelpSectionId } from '../core/helpData';
 import { validateAssets } from '../core/validation';
 import { exportMinecraftResourcePack, loadPackItUpDelta, savePackItUpDelta } from '../core/projectArchive';
 
@@ -48,7 +49,8 @@ export type ModalId =
   | 'credits'
   | 'windows-download'
   | 'shortcuts'
-  | 'live-reload-guide';
+  | 'live-reload-guide'
+  | 'help-center';
 
 export interface ToastMessage {
   id: string;
@@ -103,6 +105,9 @@ interface ProjectContextValue {
   setNavMode: (mode: NavViewMode) => void;
   activeModal: ModalId;
   setActiveModal: (modal: ModalId) => void;
+  helpSection: HelpSectionId;
+  setHelpSection: (section: HelpSectionId) => void;
+  openHelpCenter: (section?: HelpSectionId) => void;
   preferences: PreferencesState;
   updatePreferences: (patch: Partial<PreferencesState>) => void;
   setTreeTagOrder: (order: TreeTagKey[]) => void;
@@ -180,6 +185,11 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [navMode, setNavMode] = useState<NavViewMode>('explorer');
   const [activeModal, setActiveModal] = useState<ModalId>(null);
+  const [helpSection, setHelpSection] = useState<HelpSectionId>('quick-start');
+  const openHelpCenter = useCallback((section?: HelpSectionId) => {
+    if (section) setHelpSection(section);
+    setActiveModal('help-center');
+  }, []);
   const [preferences, setPreferences] = useState<PreferencesState>(DEFAULT_PREFERENCES);
 
   const [telemetry, setTelemetry] = useState<StatusBarTelemetry>({
@@ -993,9 +1003,19 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ]
   );
 
-  // Global keyboard shortcuts: Ctrl+S (save .packitup delta), Ctrl+Shift+P (push to game)
+  // Global keyboard shortcuts: F1 (Help Center), Esc (close Help), Ctrl+S (save .packitup delta), Ctrl+Shift+P (push to game)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setActiveModal((prev) => (prev === 'help-center' ? null : 'help-center'));
+        return;
+      }
+      if (e.key === 'Escape' && activeModal === 'help-center') {
+        e.preventDefault();
+        setActiveModal(null);
+        return;
+      }
       if (screen !== 'workspace' || !activeProject) return;
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
@@ -1009,7 +1029,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, activeProject, saveDeltaProject, pushToGame]);
+  }, [screen, activeProject, activeModal, saveDeltaProject, pushToGame]);
 
   const registerUndoRedo = useCallback((handlers: { undo?: () => void; redo?: () => void }) => {
     undoRedoRef.current = handlers;
@@ -1060,6 +1080,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setNavMode,
         activeModal,
         setActiveModal,
+        helpSection,
+        setHelpSection,
+        openHelpCenter,
         preferences,
         updatePreferences,
         setTreeTagOrder,
