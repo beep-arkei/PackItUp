@@ -78,6 +78,25 @@ jobs:
           git tag -f latest HEAD
           git push origin -f refs/tags/latest
 
+      - name: Prune Stale Assets on Latest Release
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = "application/vnd.github+json"
+          }
+          try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/latest" -Headers $headers
+            foreach ($asset in $rel.assets) {
+              Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/${{ github.repository }}/releases/assets/$($asset.id)" -Headers $headers | Out-Null
+            }
+          } catch {
+            Write-Host "No existing latest release assets to prune."
+          }
+
       - name: Attach Executables and Metadata to Latest Release
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
