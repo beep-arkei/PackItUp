@@ -78,7 +78,9 @@ export type PixelIconName =
   | 'mic'
   | 'stop'
   | 'pixelize'
-  | 'waveform';
+  | 'waveform'
+  | 'wand'
+  | 'checker';
 
 interface PixelRect {
   x: number;
@@ -664,6 +666,25 @@ const ICON_RECTS: Record<PixelIconName, PixelRect[]> = {
     { x: 7, y: 2, w: 2, h: 12 },
     { x: 10, y: 5, w: 2, h: 6 },
     { x: 13, y: 7, w: 2, h: 2 },
+  ],
+  wand: [
+    { x: 11, y: 2, w: 2, h: 2 },
+    { x: 9, y: 4, w: 2, h: 2 },
+    { x: 7, y: 6, w: 2, h: 2 },
+    { x: 5, y: 8, w: 2, h: 2 },
+    { x: 3, y: 10, w: 2, h: 2 },
+    { x: 2, y: 12, w: 2, h: 2 },
+    { x: 5, y: 2, w: 1, h: 3 },
+    { x: 4, y: 3, w: 3, h: 1 },
+    { x: 12, y: 7, w: 1, h: 3 },
+    { x: 11, y: 8, w: 3, h: 1 },
+  ],
+  checker: [
+    { x: 2, y: 2, w: 4, h: 4 },
+    { x: 10, y: 2, w: 4, h: 4 },
+    { x: 6, y: 6, w: 4, h: 4 },
+    { x: 2, y: 10, w: 4, h: 4 },
+    { x: 10, y: 10, w: 4, h: 4 },
   ],
 };
 

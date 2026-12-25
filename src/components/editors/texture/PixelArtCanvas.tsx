@@ -1,9 +1,14 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import {
+  perceptualColorDistance,
+  removeBorderBackground,
+  removeColorAtPoint,
+} from '../../../core/backgroundRemover';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { PrecisionSlider } from '../../ui/PrecisionSlider';
 
-export type DrawTool = 'pencil' | 'eraser' | 'eyedropper' | 'fill' | 'line' | 'rect';
+export type DrawTool = 'pencil' | 'eraser' | 'eyedropper' | 'fill' | 'bg-remove' | 'line' | 'rect';
 
 export interface PixelLayer {
   id: string;
@@ -147,7 +152,23 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
 
   const [tool, setTool] = useState<DrawTool>('pencil');
   const [brushSize, setBrushSize] = useState(1);
+  const [brushAlpha, setBrushAlpha] = useState(100); // 0..100 (0 = pure transparency brush/fill)
+  const [eraserStrength, setEraserStrength] = useState(100); // 10..100
   const [fillTolerance, setFillTolerance] = useState(0);
+  const [fillTransparent, setFillTransparent] = useState(false);
+  const [fillContiguous, setFillContiguous] = useState(true);
+  const [bgTolerance, setBgTolerance] = useState(32);
+  const [bgContiguous, setBgContiguous] = useState(true);
+  const [bgDefringe, setBgDefringe] = useState(1);
+  const [bgIncludeInterior, setBgIncludeInterior] = useState(false);
+  const [autoBgPreview, setAutoBgPreview] = useState<{
+    layerId: string;
+    originalData: Uint8ClampedArray;
+    removedCount: number;
+  } | null>(null);
+  const autoBgPreviewRef = useRef(autoBgPreview);
+  autoBgPreviewRef.current = autoBgPreview;
+  const eraseSnapshotRef = useRef<Uint8ClampedArray | null>(null);
   const [mirrorX, setMirrorX] = useState(false);
   const [mirrorY, setMirrorY] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
@@ -184,6 +205,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     setActiveLayerId('layer_base');
     setUndoStack([]);
     setRedoStack([]);
+    setAutoBgPreview(null);
     const fitZoom = Math.min(3200, Math.max(25, Math.round((320 / Math.max(1, width, height)) * 100)));
     setZoom(fitZoom);
     setPan({ x: 0, y: 0 });
@@ -359,7 +381,14 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     [layers, width, height]
   );
 
-  const stampPixel = (buf: Uint8ClampedArray, x: number, y: number, rgba: [number, number, number, number]) => {
+  const stampPixel = (
+    buf: Uint8ClampedArray,
+    x: number,
+    y: number,
+    rgba: [number, number, number, number],
+    eraseRatio?: number,
+    eraseSnapshot?: Uint8ClampedArray | null
+  ) => {
     const half = Math.floor(brushSize / 2);
     const drawSingle = (cx: number, cy: number) => {
       for (let dy = 0; dy < brushSize; dy++) {
@@ -368,10 +397,23 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
           const ty = cy - half + dy;
           if (tx < 0 || ty < 0 || tx >= width || ty >= height) continue;
           const idx = (ty * width + tx) * 4;
-          buf[idx] = rgba[0];
-          buf[idx + 1] = rgba[1];
-          buf[idx + 2] = rgba[2];
-          buf[idx + 3] = rgba[3];
+          if (eraseRatio !== undefined && eraseRatio < 1 && eraseSnapshot) {
+            const origA = eraseSnapshot[idx + 3];
+            const nextA = Math.max(0, Math.round(origA * (1 - eraseRatio)));
+            if (nextA === 0) {
+              buf[idx] = 0;
+              buf[idx + 1] = 0;
+              buf[idx + 2] = 0;
+              buf[idx + 3] = 0;
+            } else {
+              buf[idx + 3] = nextA;
+            }
+          } else {
+            buf[idx] = rgba[0];
+            buf[idx + 1] = rgba[1];
+            buf[idx + 2] = rgba[2];
+            buf[idx + 3] = rgba[3];
+          }
         }
       }
     };
@@ -412,25 +454,46 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     }
   };
 
-  const floodFill = (buf: Uint8ClampedArray, sx: number, sy: number, rgba: [number, number, number, number]) => {
+  const floodFill = (
+    buf: Uint8ClampedArray,
+    sx: number,
+    sy: number,
+    rgba: [number, number, number, number],
+    contiguous: boolean
+  ) => {
     const startIdx = (sy * width + sx) * 4;
     const sr = buf[startIdx], sg = buf[startIdx + 1], sb = buf[startIdx + 2], sa = buf[startIdx + 3];
     if (sr === rgba[0] && sg === rgba[1] && sb === rgba[2] && sa === rgba[3]) return;
+    const tol = fillTolerance;
+
+    const matches = (idx: number) => {
+      const aDiff = Math.abs(buf[idx + 3] - sa);
+      if (aDiff > Math.max(2, tol * 2)) return false;
+      if (sa === 0 && buf[idx + 3] === 0) return true;
+      return perceptualColorDistance(buf[idx], buf[idx + 1], buf[idx + 2], sr, sg, sb) <= tol;
+    };
+
+    if (!contiguous) {
+      for (let pIdx = 0; pIdx < width * height; pIdx++) {
+        const idx = pIdx * 4;
+        if (!matches(idx)) continue;
+        buf[idx] = rgba[0];
+        buf[idx + 1] = rgba[1];
+        buf[idx + 2] = rgba[2];
+        buf[idx + 3] = rgba[3];
+      }
+      return;
+    }
+
     const visited = new Uint8Array(width * height);
     const stack: [number, number][] = [[sx, sy]];
-    const tol = fillTolerance;
     while (stack.length > 0) {
       const [x, y] = stack.pop()!;
       if (x < 0 || y < 0 || x >= width || y >= height) continue;
       const pIdx = y * width + x;
       if (visited[pIdx]) continue;
       const idx = pIdx * 4;
-      const diff =
-        Math.abs(buf[idx] - sr) +
-        Math.abs(buf[idx + 1] - sg) +
-        Math.abs(buf[idx + 2] - sb) +
-        Math.abs(buf[idx + 3] - sa);
-      if (diff > tol * 4) continue;
+      if (!matches(idx)) continue;
       visited[pIdx] = 1;
       buf[idx] = rgba[0];
       buf[idx + 1] = rgba[1];
@@ -439,6 +502,81 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
       stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
     }
   };
+
+  // Restore original layer data when cancelling/leaving Auto BG preview
+  const cancelAutoBgPreview = useCallback(() => {
+    const preview = autoBgPreviewRef.current;
+    if (!preview) return;
+    setLayers((prev) =>
+      prev.map((l) =>
+        l.id === preview.layerId ? { ...l, data: new Uint8ClampedArray(preview.originalData) } : l
+      )
+    );
+    setAutoBgPreview(null);
+  }, []);
+
+  const applyAutoBgPreview = useCallback(() => {
+    const preview = autoBgPreviewRef.current;
+    if (!preview) return;
+    const undoSnapshot = layers.map((l) =>
+      l.id === preview.layerId
+        ? { ...l, data: new Uint8ClampedArray(preview.originalData) }
+        : { ...l, data: new Uint8ClampedArray(l.data) }
+    );
+    setUndoStack((prev) => [...prev.slice(-49), undoSnapshot]);
+    setRedoStack([]);
+    setAutoBgPreview(null);
+  }, [layers]);
+
+  const startAutoBgPreview = useCallback(() => {
+    const active = layers.find((l) => l.id === activeLayerId);
+    if (!active) return;
+    const originalData = autoBgPreviewRef.current?.layerId === active.id
+      ? autoBgPreviewRef.current.originalData
+      : new Uint8ClampedArray(active.data);
+    const result = removeBorderBackground(originalData, width, height, {
+      tolerance: bgTolerance,
+      includeInterior: bgIncludeInterior,
+      defringe: bgDefringe,
+    });
+    setLayers((prev) =>
+      prev.map((l) => (l.id === active.id ? { ...l, data: result.data } : l))
+    );
+    setAutoBgPreview({
+      layerId: active.id,
+      originalData,
+      removedCount: result.removedCount,
+    });
+  }, [layers, activeLayerId, width, height, bgTolerance, bgIncludeInterior, bgDefringe]);
+
+  // Live-update Auto BG preview when tolerance/defringe/interior toggles change
+  useEffect(() => {
+    const preview = autoBgPreviewRef.current;
+    if (!preview) return;
+    const result = removeBorderBackground(preview.originalData, width, height, {
+      tolerance: bgTolerance,
+      includeInterior: bgIncludeInterior,
+      defringe: bgDefringe,
+    });
+    setLayers((prev) =>
+      prev.map((l) => (l.id === preview.layerId ? { ...l, data: result.data } : l))
+    );
+    setAutoBgPreview((prev) =>
+      prev ? { ...prev, removedCount: result.removedCount } : null
+    );
+  }, [bgTolerance, bgIncludeInterior, bgDefringe, width, height]);
+
+  // If user switches away from bg-remove while previewing, restore original layer pixels
+  useEffect(() => {
+    if (tool !== 'bg-remove' && autoBgPreviewRef.current) {
+      cancelAutoBgPreview();
+    }
+  }, [tool, cancelAutoBgPreview]);
+
+  const getActivePaintRgba = useCallback((): [number, number, number, number] => {
+    if (tool === 'eraser' || brushAlpha === 0) return [0, 0, 0, 0];
+    return hexToRgba(hexColor, Math.round((brushAlpha / 100) * 255));
+  }, [tool, brushAlpha, hexColor]);
 
   const getPixelCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -464,16 +602,34 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     const activeIdx = layers.findIndex((l) => l.id === activeLayerId);
     if (activeIdx === -1) return;
 
+    if (tool === 'bg-remove') {
+      if (autoBgPreviewRef.current) return;
+      pushUndo();
+      setLayers((prev) =>
+        prev.map((l) => {
+          if (l.id !== activeLayerId) return l;
+          const res = removeColorAtPoint(l.data, width, height, x, y, {
+            tolerance: bgTolerance,
+            contiguous: bgContiguous,
+            defringe: bgDefringe,
+          });
+          return { ...l, data: res.data };
+        })
+      );
+      return;
+    }
+
     pushUndo();
     drawingRef.current = true;
-    const rgba: [number, number, number, number] = tool === 'eraser' ? [0, 0, 0, 0] : hexToRgba(hexColor, 255);
+    const rgba = getActivePaintRgba();
 
     if (tool === 'fill') {
+      const fillRgba: [number, number, number, number] = fillTransparent ? [0, 0, 0, 0] : rgba;
       setLayers((prev) =>
         prev.map((l) => {
           if (l.id !== activeLayerId) return l;
           const copy = new Uint8ClampedArray(l.data);
-          floodFill(copy, x, y, rgba);
+          floodFill(copy, x, y, fillRgba, fillContiguous);
           return { ...l, data: copy };
         })
       );
@@ -487,11 +643,15 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
       return;
     }
 
+    const isSoftEraser = tool === 'eraser' && eraserStrength < 100;
+    const snap = isSoftEraser ? new Uint8ClampedArray(layers[activeIdx].data) : null;
+    eraseSnapshotRef.current = snap;
+
     setLayers((prev) =>
       prev.map((l) => {
         if (l.id !== activeLayerId) return l;
         const copy = new Uint8ClampedArray(l.data);
-        stampPixel(copy, x, y, rgba);
+        stampPixel(copy, x, y, rgba, isSoftEraser ? eraserStrength / 100 : undefined, snap);
         return { ...l, data: copy };
       })
     );
@@ -509,7 +669,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     onTelemetry({ cursorX: x, cursorY: y, zoom, resolution: `${width}x${height}` });
 
     if (!drawingRef.current) return;
-    const rgba: [number, number, number, number] = tool === 'eraser' ? [0, 0, 0, 0] : hexToRgba(hexColor, 255);
+    const rgba = getActivePaintRgba();
 
     if ((tool === 'line' || tool === 'rect') && shapeStartRef.current && previewBeforeShapeRef.current) {
       const start = shapeStartRef.current;
@@ -527,11 +687,13 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     }
 
     if (tool === 'pencil' || tool === 'eraser') {
+      const isSoftEraser = tool === 'eraser' && eraserStrength < 100;
+      const snap = eraseSnapshotRef.current;
       setLayers((prev) =>
         prev.map((l) => {
           if (l.id !== activeLayerId) return l;
           const copy = new Uint8ClampedArray(l.data);
-          stampPixel(copy, x, y, rgba);
+          stampPixel(copy, x, y, rgba, isSoftEraser ? eraserStrength / 100 : undefined, snap);
           return { ...l, data: copy };
         })
       );
@@ -543,6 +705,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     panStartRef.current = null;
     shapeStartRef.current = null;
     previewBeforeShapeRef.current = null;
+    eraseSnapshotRef.current = null;
   };
 
   // Spacebar pan
@@ -659,6 +822,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
             ['eraser', 'eraser', 'Eraser'],
             ['eyedropper', 'pipette', 'Eyedropper (Alt+Click)'],
             ['fill', 'fill', 'Flood Fill'],
+            ['bg-remove', 'wand', 'Background Remover (Click region or Auto Remove)'],
             ['line', 'line', 'Line'],
             ['rect', 'rect', 'Rectangle'],
           ] as [DrawTool, Parameters<typeof PixelIcon>[0]['name'], string][]
@@ -733,35 +897,110 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
         }`}
       >
         {/* Top floating inline tool bar */}
-        <div className="absolute top-2 left-2 z-20 flex items-center gap-2 px-2 py-1 bg-[var(--bg-panel)] border border-[var(--border)] rounded-[2px]">
+        <div className="absolute top-2 left-2 z-20 flex flex-wrap items-center gap-2 px-2 py-1 bg-[var(--bg-panel)] border border-[var(--border)] rounded-[2px]">
           {(tool === 'pencil' || tool === 'eraser' || tool === 'line') && (
             <div className="flex items-center gap-1.5 text-[10px] font-mono-tech text-[var(--text-muted)]">
               <span>SIZE</span>
               <input
                 type="range"
                 min={1}
-                max={8}
+                max={tool === 'eraser' ? 16 : 8}
                 step={1}
-                value={brushSize}
+                value={tool === 'eraser' ? brushSize : Math.min(8, brushSize)}
                 onChange={(e) => setBrushSize(Number(e.target.value))}
                 className="studio-slider w-16"
               />
               <span className="text-[var(--text-primary)]">{brushSize}px</span>
             </div>
           )}
-          {tool === 'fill' && (
+          {tool === 'eraser' && (
             <div className="flex items-center gap-1.5 text-[10px] font-mono-tech text-[var(--text-muted)]">
-              <span>TOL</span>
+              <span>OPAC</span>
               <input
                 type="range"
-                min={0}
-                max={120}
-                value={fillTolerance}
-                onChange={(e) => setFillTolerance(Number(e.target.value))}
-                className="studio-slider w-16"
+                min={10}
+                max={100}
+                step={5}
+                value={eraserStrength}
+                onChange={(e) => setEraserStrength(Number(e.target.value))}
+                className="studio-slider w-14"
               />
-              <span className="text-[var(--text-primary)]">{fillTolerance}</span>
+              <span className="text-[var(--text-primary)]">{eraserStrength}%</span>
             </div>
+          )}
+          {tool === 'fill' && (
+            <>
+              <div className="flex items-center gap-1.5 text-[10px] font-mono-tech text-[var(--text-muted)]">
+                <span>TOL</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={120}
+                  value={fillTolerance}
+                  onChange={(e) => setFillTolerance(Number(e.target.value))}
+                  className="studio-slider w-16"
+                />
+                <span className="text-[var(--text-primary)]">{fillTolerance}</span>
+              </div>
+              <ToolButton
+                size="xs"
+                active={fillTransparent}
+                title="Flood-fill region directly to transparency"
+                onClick={() => setFillTransparent((v) => !v)}
+              >
+                <PixelIcon name="checker" size={16} />
+                Transparent
+              </ToolButton>
+              <ToolButton
+                size="xs"
+                active={fillContiguous}
+                title="Toggle contiguous flood fill vs all matching pixels"
+                onClick={() => setFillContiguous((v) => !v)}
+              >
+                {fillContiguous ? 'Contiguous' : 'All'}
+              </ToolButton>
+            </>
+          )}
+          {tool === 'bg-remove' && !autoBgPreview && (
+            <>
+              <div className="flex items-center gap-1.5 text-[10px] font-mono-tech text-[var(--text-muted)]">
+                <span>TOL</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={150}
+                  value={bgTolerance}
+                  onChange={(e) => setBgTolerance(Number(e.target.value))}
+                  className="studio-slider w-16"
+                />
+                <span className="text-[var(--text-primary)] w-6">{bgTolerance}</span>
+              </div>
+              <ToolButton
+                size="xs"
+                active={bgContiguous}
+                title="Click removes connected region vs all matching pixels"
+                onClick={() => setBgContiguous((v) => !v)}
+              >
+                {bgContiguous ? 'Contiguous' : 'All'}
+              </ToolButton>
+              <ToolButton
+                size="xs"
+                active={bgDefringe > 0}
+                title="Clear anti-aliased edge halo pixels"
+                onClick={() => setBgDefringe((d) => (d > 0 ? 0 : 1))}
+              >
+                Defringe {bgDefringe > 0 ? `${bgDefringe}px` : 'Off'}
+              </ToolButton>
+              <ToolButton
+                size="xs"
+                variant="primary"
+                title="Detect outer border background color and preview removal live"
+                onClick={startAutoBgPreview}
+              >
+                <PixelIcon name="wand" size={16} />
+                Auto Remove BG
+              </ToolButton>
+            </>
           )}
           {tool === 'rect' && (
             <ToolButton size="xs" active={rectFilled} onClick={() => setRectFilled((v) => !v)}>
@@ -825,6 +1064,59 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
             />
           )}
         </div>
+
+        {/* Docked Live Auto Remove BG Preview Bar */}
+        {autoBgPreview && (
+          <div className="absolute bottom-2 left-2 right-2 z-20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-panel)] border border-[var(--accent)]/80 rounded-[2px]">
+            <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono-tech">
+              <span className="text-[var(--accent)]">
+                REMOVED {autoBgPreview.removedCount.toLocaleString()} PX
+              </span>
+              <label className="flex items-center gap-1.5 text-[var(--text-muted)]">
+                <span>TOL</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={150}
+                  value={bgTolerance}
+                  onChange={(e) => setBgTolerance(Number(e.target.value))}
+                  className="studio-slider w-20"
+                />
+                <span className="text-[var(--text-primary)] w-6">{bgTolerance}</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-[var(--text-muted)]">
+                <span>DEFRINGE</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={1}
+                  value={bgDefringe}
+                  onChange={(e) => setBgDefringe(Number(e.target.value))}
+                  className="studio-slider w-12"
+                />
+                <span className="text-[var(--text-primary)]">{bgDefringe}px</span>
+              </label>
+              <ToolButton
+                size="xs"
+                active={bgIncludeInterior}
+                title="Also remove enclosed interior pockets matching the background color"
+                onClick={() => setBgIncludeInterior((v) => !v)}
+              >
+                Interior Gaps
+              </ToolButton>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <ToolButton size="xs" variant="ghost" onClick={cancelAutoBgPreview}>
+                Cancel
+              </ToolButton>
+              <ToolButton size="xs" variant="primary" onClick={applyAutoBgPreview}>
+                <PixelIcon name="check" size={16} />
+                Apply
+              </ToolButton>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Right Inspector: Color + Layers */}
@@ -875,9 +1167,14 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
 
           <div className="flex items-center gap-2">
             <span
-              className="w-7 h-7 shrink-0 border border-[var(--border-strong)]"
-              style={{ backgroundColor: hexColor }}
-            />
+              className="w-7 h-7 shrink-0 border border-[var(--border-strong)] relative checkerboard overflow-hidden"
+              title={brushAlpha === 0 ? 'Transparent (0% alpha)' : `${hexColor} (${brushAlpha}% alpha)`}
+            >
+              <span
+                className="absolute inset-0 block"
+                style={{ backgroundColor: hexColor, opacity: brushAlpha / 100 }}
+              />
+            </span>
             <input
               type="text"
               value={hexColor}
@@ -891,6 +1188,29 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
               }}
               className="font-mono-tech flex-1 h-7 px-2 text-xs bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px] outline-none focus:border-[var(--accent)]"
             />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <PrecisionSlider
+              label="Alpha"
+              value={brushAlpha}
+              min={0}
+              max={100}
+              step={1}
+              unit="%"
+              labelWidth="w-10"
+              onChange={setBrushAlpha}
+            />
+            <ToolButton
+              size="xs"
+              active={brushAlpha === 0}
+              title="Toggle 0% alpha transparent brush & fill"
+              onClick={() => setBrushAlpha((a) => (a === 0 ? 100 : 0))}
+              className="w-full"
+            >
+              <PixelIcon name="checker" size={16} />
+              {brushAlpha === 0 ? 'Transparent Active' : 'Transparent Brush / Fill'}
+            </ToolButton>
           </div>
 
           {extractedSwatches.length > 0 && (
