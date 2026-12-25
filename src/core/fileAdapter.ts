@@ -1,0 +1,107 @@
+import type { StorageMode } from './types';
+
+export interface DirectoryPickerWindow extends Window {
+  showDirectoryPicker?: (options?: {
+    mode?: 'read' | 'readwrite';
+    id?: string;
+  }) => Promise<FileSystemDirectoryHandle>;
+}
+
+export function detectStorageMode(): StorageMode {
+  if (typeof window !== 'undefined' && typeof (window as DirectoryPickerWindow).showDirectoryPicker === 'function') {
+    return 'chromium-fsa';
+  }
+  return 'universal';
+}
+
+export async function pickMinecraftDirectory(): Promise<FileSystemDirectoryHandle | null> {
+  const win = window as DirectoryPickerWindow;
+  if (!win.showDirectoryPicker) return null;
+  try {
+    return await win.showDirectoryPicker({ mode: 'readwrite', id: 'packitup-minecraft' });
+  } catch {
+    return null;
+  }
+}
+
+export async function scanDirectoryHandleForJars(
+  rootHandle: FileSystemDirectoryHandle
+): Promise<File[]> {
+  const jars: File[] = [];
+  try {
+    const versionsDir = await rootHandle.getDirectoryHandle('versions');
+    for await (const [, entry] of (versionsDir as unknown as {
+      entries: () => AsyncIterable<[string, FileSystemHandle]>;
+    }).entries()) {
+      if (entry.kind !== 'directory') continue;
+      const subDir = entry as FileSystemDirectoryHandle;
+      for await (const [fileName, fileEntry] of (subDir as unknown as {
+        entries: () => AsyncIterable<[string, FileSystemHandle]>;
+      }).entries()) {
+        if (fileEntry.kind === 'file' && fileName.toLowerCase().endsWith('.jar')) {
+          const f = await (fileEntry as FileSystemFileHandle).getFile();
+          jars.push(f);
+        }
+      }
+    }
+  } catch {
+    // Also check if user directly picked a version directory or folder containing .jar files
+    for await (const [fileName, entry] of (rootHandle as unknown as {
+      entries: () => AsyncIterable<[string, FileSystemHandle]>;
+    }).entries()) {
+      if (entry.kind === 'file' && fileName.toLowerCase().endsWith('.jar')) {
+        const f = await (entry as FileSystemFileHandle).getFile();
+        jars.push(f);
+      }
+    }
+  }
+  return jars;
+}
+
+export async function writePackToResourcePacksDir(
+  minecraftDirHandle: FileSystemDirectoryHandle,
+  folderName: string,
+  files: Map<string, ArrayBuffer | string>
+): Promise<string> {
+  const safeName = folderName.replace(/[<>:"/\\|?*]/g, '_').trim() || 'PackItUp_Pack';
+
+  let targetRoot = minecraftDirHandle;
+  if (minecraftDirHandle.name.toLowerCase() !== 'resourcepacks') {
+    targetRoot = await minecraftDirHandle.getDirectoryHandle('resourcepacks', { create: true });
+  }
+
+  const packDir = await targetRoot.getDirectoryHandle(safeName, { create: true });
+
+  for (const [relPath, content] of files.entries()) {
+    const parts = relPath.split('/').filter(Boolean);
+    const fileName = parts.pop();
+    if (!fileName) continue;
+
+    let current = packDir;
+    for (const part of parts) {
+      current = await current.getDirectoryHandle(part, { create: true });
+    }
+
+    const fileHandle = await current.getFileHandle(fileName, { create: true });
+    const writable = await fileHandle.createWritable();
+    if (typeof content === 'string') {
+      await writable.write(content);
+    } else {
+      await writable.write(new Blob([content]));
+    }
+    await writable.close();
+  }
+
+  return `${targetRoot.name}/${safeName}`;
+}
+
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}

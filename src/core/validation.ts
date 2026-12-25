@@ -1,0 +1,143 @@
+import type { AssetEntry, ValidationIssue } from './types';
+
+export function validateJsonText(path: string, rawJson: string): ValidationIssue | null {
+  try {
+    JSON.parse(rawJson);
+    return null;
+  } catch (err) {
+    return {
+      id: `json:${path}`,
+      path,
+      severity: 'error',
+      code: 'invalid-json',
+      message: err instanceof Error ? `Invalid JSON: ${err.message}` : 'Malformed JSON syntax',
+    };
+  }
+}
+
+export function validateMcmetaContent(
+  mcmetaPath: string,
+  rawJson: string,
+  imageWidth?: number,
+  imageHeight?: number
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  let parsed: { animation?: { frametime?: number; frames?: unknown[] } };
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (err) {
+    issues.push({
+      id: `mcmeta-json:${mcmetaPath}`,
+      path: mcmetaPath,
+      severity: 'error',
+      code: 'invalid-json',
+      message: err instanceof Error ? `Invalid .mcmeta JSON: ${err.message}` : 'Malformed .mcmeta JSON',
+    });
+    return issues;
+  }
+
+  if (parsed.animation) {
+    if (
+      parsed.animation.frametime !== undefined &&
+      (typeof parsed.animation.frametime !== 'number' || parsed.animation.frametime < 1)
+    ) {
+      issues.push({
+        id: `mcmeta-ft:${mcmetaPath}`,
+        path: mcmetaPath,
+        severity: 'error',
+        code: 'invalid-mcmeta',
+        message: 'animation.frametime must be a positive integer (>= 1 tick).',
+      });
+    }
+
+    if (imageWidth && imageHeight) {
+      if (imageHeight % imageWidth !== 0) {
+        issues.push({
+          id: `mcmeta-dim:${mcmetaPath}`,
+          path: mcmetaPath,
+          severity: 'error',
+          code: 'invalid-mcmeta',
+          message: `Frame height (${imageHeight}px) is not an exact multiple of width (${imageWidth}px).`,
+        });
+      } else if (Array.isArray(parsed.animation.frames)) {
+        const frameCount = Math.floor(imageHeight / imageWidth);
+        for (const frame of parsed.animation.frames) {
+          const idx =
+            typeof frame === 'number'
+              ? frame
+              : frame && typeof frame === 'object' && 'index' in frame
+                ? Number((frame as { index: unknown }).index)
+                : -1;
+          if (!Number.isInteger(idx) || idx < 0 || idx >= frameCount) {
+            issues.push({
+              id: `mcmeta-frame:${mcmetaPath}`,
+              path: mcmetaPath,
+              severity: 'warning',
+              code: 'invalid-mcmeta',
+              message: `Frame index ${idx} out of range (valid: 0–${frameCount - 1}).`,
+            });
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return issues;
+}
+
+export function validateAssets(
+  assets: AssetEntry[],
+  targetResolution: number,
+  textContents?: Map<string, string>
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const byPath = new Map<string, AssetEntry>();
+  for (const a of assets) byPath.set(a.path, a);
+
+  for (const asset of assets) {
+    // 1. Texture resolution check (only square block/item textures, supporting vertical animated strips)
+    if (
+      asset.tags.checkResolution &&
+      asset.width &&
+      asset.height
+    ) {
+      const isVerticalStrip = asset.height > asset.width && asset.height % asset.width === 0;
+      const matchesTarget =
+        asset.width === targetResolution &&
+        (asset.height === targetResolution || isVerticalStrip);
+
+      if (!matchesTarget) {
+        issues.push({
+          id: `res:${asset.path}`,
+          path: asset.path,
+          severity: 'warning',
+          code: 'resolution-mismatch',
+          message: `Resolution ${asset.width}x${asset.height} differs from project target ${targetResolution}x${targetResolution}.`,
+        });
+      }
+    }
+
+    // 2. Check .png.mcmeta files
+    if (asset.path.toLowerCase().endsWith('.png.mcmeta') && textContents) {
+      const raw = textContents.get(asset.path);
+      if (raw !== undefined) {
+        const imgPath = asset.path.slice(0, -'.mcmeta'.length);
+        const img = byPath.get(imgPath);
+        issues.push(...validateMcmetaContent(asset.path, raw, img?.width, img?.height));
+      }
+    }
+
+    // 3. Validate JSON files if content is available in memory (edited/loaded)
+    if (
+      asset.path.toLowerCase().endsWith('.json') &&
+      textContents &&
+      textContents.has(asset.path)
+    ) {
+      const issue = validateJsonText(asset.path, textContents.get(asset.path)!);
+      if (issue) issues.push(issue);
+    }
+  }
+
+  return issues;
+}
