@@ -65,6 +65,31 @@ function splitSubjectAndVariant(rawBase: string): { subject: string; variant: st
   return { subject: rawBase, variant: 'base' };
 }
 
+const MOB_SUBJECT_ALIASES: Record<string, string> = {
+  endermen: 'enderman',
+  irongolem: 'iron_golem',
+  magmacube: 'magma_cube',
+  enderdragon: 'ender_dragon',
+  snowgolem: 'snow_golem',
+  zombiepig: 'zombified_piglin',
+  pigzombie: 'zombified_piglin',
+  skeletonhorse: 'skeleton_horse',
+  zombiehorse: 'zombie_horse',
+  witherskeleton: 'wither_skeleton',
+  elderguardian: 'elder_guardian',
+  zombievillager: 'zombie_villager',
+  wanderingtrader: 'wandering_trader',
+  polarbear: 'polar_bear',
+  tropicalfish: 'tropical_fish',
+  glowsquid: 'glow_squid',
+  cave_spider: 'spider',
+};
+
+function normalizeMobSubject(raw: string): string {
+  const lower = raw.toLowerCase();
+  return MOB_SUBJECT_ALIASES[lower] ?? lower;
+}
+
 export function formatLabel(raw: string): string {
   return raw
     .replace(/[_-]+/g, ' ')
@@ -132,15 +157,46 @@ export function classifyAssetPath(path: string): AssetMetadataTags {
     domain = norm.includes('/colormap/') ? 'colormap' : norm.includes('/environment/') ? 'environment' : 'misc';
   } else if (norm.includes('/sounds/music/') || norm.includes('/sounds/records/')) {
     category = 'music';
-    domain = norm.includes('/records/') ? 'records' : 'music';
-  } else if (norm.includes('/sounds/') || norm.endsWith('sounds.json')) {
+    domain = 'Music & Discs';
+  } else if (norm.endsWith('sounds.json')) {
     category = 'sounds';
-    const parts = norm.split('/sounds/');
-    if (parts[1]) {
-      const subParts = parts[1].split('/');
-      domain = subParts.length > 1 ? subParts[0] : 'sfx';
+    domain = 'Sound Registry';
+  } else if (norm.includes('/sounds/')) {
+    category = 'sounds';
+    const sub = norm.split('/sounds/')[1] ?? '';
+    if (sub.startsWith('mob/') || sub.startsWith('entity/')) {
+      domain = 'Mobs / Entities';
+    } else if (
+      sub.startsWith('ambient/weather/') ||
+      sub.startsWith('ambient/cave/') ||
+      sub.startsWith('ambient/')
+    ) {
+      domain = 'Environment / Weather';
+    } else if (
+      sub.startsWith('dig/') ||
+      sub.startsWith('step/') ||
+      sub.startsWith('block/') ||
+      sub.startsWith('liquid/') ||
+      sub.startsWith('fire/') ||
+      sub.startsWith('minecart/') ||
+      sub.startsWith('tile/')
+    ) {
+      domain = 'Blocks & World';
+    } else if (
+      sub.startsWith('damage/') ||
+      sub.startsWith('random/') ||
+      sub.startsWith('item/') ||
+      sub.startsWith('ui/') ||
+      sub.startsWith('note/') ||
+      sub.startsWith('enchant/') ||
+      sub.startsWith('event/') ||
+      sub.startsWith('fireworks/') ||
+      sub.startsWith('portal/')
+    ) {
+      domain = 'Items, Player & UI';
     } else {
-      domain = 'registry';
+      const subParts = sub.split('/');
+      domain = subParts.length > 1 ? formatLabel(subParts[0]) : 'Blocks & World';
     }
   } else if (norm.includes('/models/') || norm.includes('/blockstates/') || norm.includes('/items/')) {
     category = 'models';
@@ -168,15 +224,15 @@ export function classifyAssetPath(path: string): AssetMetadataTags {
   // Subject extraction
   let { subject, variant } = splitSubjectAndVariant(base);
 
-  // Better subject grouping for entity/mob textures and sounds (e.g. sounds/mob/creeper/say1.ogg -> creeper)
+  // Better subject grouping for entity/mob textures and sounds (e.g. sounds/mob/endermen/stare.ogg -> enderman)
   const mobSoundMatch = norm.match(/\/sounds\/(?:mob|entity)\/([^/]+)\//);
   if (mobSoundMatch) {
-    subject = mobSoundMatch[1];
+    subject = normalizeMobSubject(mobSoundMatch[1]);
     variant = base;
   } else {
     const entityTexMatch = norm.match(/\/textures\/entity\/([^/]+)\//);
     if (entityTexMatch) {
-      subject = entityTexMatch[1];
+      subject = normalizeMobSubject(entityTexMatch[1]);
       variant = base;
     }
   }

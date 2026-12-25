@@ -3,7 +3,7 @@ import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 
-export type RecordInsertMode = 'replace' | 'insert';
+export type RecordInsertMode = 'new-track' | 'replace' | 'insert';
 
 interface MicRecorderDockProps {
   hasExistingTrack: boolean;
@@ -23,7 +23,7 @@ export const MicRecorderDock: React.FC<MicRecorderDockProps> = ({
   const [liveNoiseCancel, setLiveNoiseCancel] = useState(true);
   const [countdownEnabled, setCountdownEnabled] = useState(true);
   const [insertMode, setInsertMode] = useState<RecordInsertMode>(
-    hasExistingTrack ? 'replace' : 'replace'
+    hasExistingTrack ? 'new-track' : 'replace'
   );
 
   const [state, setState] = useState<'idle' | 'countdown' | 'recording' | 'paused'>('idle');
@@ -306,11 +306,11 @@ export const MicRecorderDock: React.FC<MicRecorderDockProps> = ({
             <div className="flex items-center gap-1">
               <ToolButton
                 size="xs"
-                active={insertMode === 'replace'}
+                active={insertMode === 'new-track'}
                 disabled={state !== 'idle'}
-                onClick={() => setInsertMode('replace')}
+                onClick={() => setInsertMode('new-track')}
               >
-                Replace
+                New Track
               </ToolButton>
               <ToolButton
                 size="xs"
@@ -319,6 +319,14 @@ export const MicRecorderDock: React.FC<MicRecorderDockProps> = ({
                 onClick={() => setInsertMode('insert')}
               >
                 Insert at Playhead
+              </ToolButton>
+              <ToolButton
+                size="xs"
+                active={insertMode === 'replace'}
+                disabled={state !== 'idle'}
+                onClick={() => setInsertMode('replace')}
+              >
+                Replace
               </ToolButton>
             </div>
           )}

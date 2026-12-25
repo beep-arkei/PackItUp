@@ -11,6 +11,8 @@ import type {
   NativeEnvironmentInfo,
   NativeExportOptions,
   NativeJarEntry,
+  NativeSoundIndexEntry,
+  NativeSoundIndexResult,
   OpenInPaintResult,
 } from './types';
 import { reloadMinecraftWindow } from './minecraftReload';
@@ -453,6 +455,97 @@ function registerIpcHandlers(): void {
   ipcMain.handle('packitup:stop-paint-watch', async (_evt, sessionId: string) => {
     await cleanupPaintSession(sessionId);
   });
+
+  ipcMain.handle(
+    'packitup:resolve-asset-index',
+    async (
+      _evt,
+      minecraftDir: string,
+      versionName?: string,
+      explicitIndexId?: string
+    ): Promise<NativeSoundIndexResult | null> => {
+      if (!minecraftDir || !existsSync(minecraftDir)) return null;
+      const indexesDir = path.join(minecraftDir, 'assets', 'indexes');
+      if (!existsSync(indexesDir)) return null;
+
+      let availableIndexes: string[] = [];
+      try {
+        const files = await fs.readdir(indexesDir, { withFileTypes: true });
+        availableIndexes = files
+          .filter((f) => f.isFile() && f.name.toLowerCase().endsWith('.json'))
+          .map((f) => f.name.replace(/\.json$/i, ''))
+          .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      } catch {
+        return null;
+      }
+      if (availableIndexes.length === 0) return null;
+
+      let preferredId = explicitIndexId;
+      if (!preferredId && versionName) {
+        const verJsonPath = path.join(minecraftDir, 'versions', versionName, `${versionName}.json`);
+        if (existsSync(verJsonPath)) {
+          try {
+            const parsedVer = JSON.parse(await fs.readFile(verJsonPath, 'utf8')) as {
+              assetIndex?: { id?: string };
+              assets?: string;
+            };
+            preferredId = parsedVer.assetIndex?.id ?? parsedVer.assets;
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      const chosenId =
+        preferredId && availableIndexes.includes(preferredId) ? preferredId : availableIndexes[0];
+      const indexFilePath = path.join(indexesDir, `${chosenId}.json`);
+      if (!existsSync(indexFilePath)) return null;
+
+      try {
+        const raw = JSON.parse(await fs.readFile(indexFilePath, 'utf8')) as {
+          objects?: Record<string, { hash?: string; size?: number }>;
+        };
+        const entries: NativeSoundIndexEntry[] = [];
+        for (const [key, meta] of Object.entries(raw.objects ?? {})) {
+          const clean = key.replace(/\\/g, '/').replace(/^\/+/, '');
+          const lower = clean.toLowerCase();
+          if (
+            !(lower.startsWith('minecraft/sounds/') && lower.endsWith('.ogg')) &&
+            lower !== 'minecraft/sounds.json'
+          ) {
+            continue;
+          }
+          const hash = typeof meta?.hash === 'string' ? meta.hash.trim().toLowerCase() : '';
+          if (!/^[a-f0-9]{40}$/.test(hash)) continue;
+          entries.push({
+            path: `assets/${clean}`,
+            hash,
+            sizeBytes: typeof meta?.size === 'number' ? meta.size : 0,
+          });
+        }
+        entries.sort((a, b) => a.path.localeCompare(b.path));
+        return { indexId: chosenId, availableIndexes, entries };
+      } catch {
+        return null;
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'packitup:read-asset-object',
+    async (_evt, minecraftDir: string, hash: string): Promise<Uint8Array | null> => {
+      if (!minecraftDir || !/^[a-f0-9]{40}$/i.test(hash)) return null;
+      const cleanHash = hash.toLowerCase();
+      const objPath = path.join(minecraftDir, 'assets', 'objects', cleanHash.slice(0, 2), cleanHash);
+      if (!existsSync(objPath)) return null;
+      try {
+        const buf = await fs.readFile(objPath);
+        return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+      } catch {
+        return null;
+      }
+    }
+  );
 }
 
 const gotLock = app.requestSingleInstanceLock();

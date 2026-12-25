@@ -19,6 +19,7 @@ import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
+import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
 
 const DISPLAY_SLOTS: { id: DisplaySlot; label: string }[] = [
   { id: 'firstperson_righthand', label: '1st Person R' },
@@ -61,6 +62,7 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
   const [model, setModel] = useState<MinecraftModelJson>({});
   const [resolved, setResolved] = useState<ResolvedMinecraftModel | null>(null);
   const [rawMode, setRawMode] = useState(false);
+  const [showCloneModal, setShowCloneModal] = useState(false);
   const [rawText, setRawText] = useState('{}');
   const [slot, setSlot] = useState<DisplaySlot>('gui');
   const [previewTransform, setPreviewTransform] = useState(false);
@@ -265,6 +267,21 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
     }));
   };
 
+  const handleCloneApply = async (payload: CloneSelectionPayload) => {
+    const text = new TextDecoder().decode(payload.data);
+    if (payload.action === 'save-now') {
+      await saveAssetEdit(path, text, { markStatus: 'completed', mimeType: 'application/json' });
+      refreshTextValidation(path, text);
+    }
+    setRawText(text);
+    try {
+      setModel(JSON.parse(text) as MinecraftModelJson);
+    } catch {
+      setRawMode(true);
+    }
+    pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
+  };
+
   const handleSave = async () => {
     const out = rawMode ? rawText : JSON.stringify(model, null, 2);
     try {
@@ -319,6 +336,10 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
               Reset
             </ToolButton>
           )}
+          <ToolButton size="xs" variant="ghost" onClick={() => setShowCloneModal(true)}>
+            <PixelIcon name="copy" size={16} />
+            Clone From...
+          </ToolButton>
           <ToolButton
             size="xs"
             active={rawMode}
@@ -579,6 +600,9 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
             </div>
           </aside>
         </div>
+      )}
+      {showCloneModal && (
+        <CloneAssetModal targetPath={path} onApply={handleCloneApply} onClose={() => setShowCloneModal(false)} />
       )}
     </div>
   );

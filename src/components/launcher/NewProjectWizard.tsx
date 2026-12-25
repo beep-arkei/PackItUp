@@ -17,7 +17,7 @@ import { MinecraftTextPreview } from '../ui/MinecraftTextPreview';
 type WizardStep = 1 | 2 | 3;
 
 export const NewProjectWizard: React.FC = () => {
-  const { jars, importJar, createProject, setActiveModal, pushToast } = useProject();
+  const { jars, importJar, createProject, setActiveModal, pushToast, soundIndexSummary, loadVanillaSoundsFromFolder, isDesktop } = useProject();
 
   const [step, setStep] = useState<WizardStep>(1);
   const [selectedJarId, setSelectedJarId] = useState<string | null>(jars[0]?.id ?? null);
@@ -37,6 +37,7 @@ export const NewProjectWizard: React.FC = () => {
   const [packIconBase64, setPackIconBase64] = useState<string | null>(null);
 
   const jarInputRef = useRef<HTMLInputElement>(null);
+  const assetsInputRef = useRef<HTMLInputElement>(null);
   const packInputRef = useRef<HTMLInputElement>(null);
   const iconInputRef = useRef<HTMLInputElement>(null);
   const descRef = useRef<HTMLTextAreaElement>(null);
@@ -221,6 +222,40 @@ export const NewProjectWizard: React.FC = () => {
                     Load .jar
                   </ToolButton>
                   <input ref={jarInputRef} type="file" accept=".jar" onChange={handleLoadJar} className="hidden" />
+                </div>
+
+                {/* Vanilla Sounds Index Loader (.minecraft/assets/) */}
+                <div className="mt-2.5 p-2.5 bg-[var(--bg-elevated)] border border-[var(--border)] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-medium text-[var(--text-primary)]">
+                      Vanilla Sounds &amp; Music
+                    </div>
+                    <div className="font-mono-tech text-[10px] text-[var(--text-muted)] truncate">
+                      {soundIndexSummary
+                        ? `${soundIndexSummary.entries.length} sounds indexed (${soundIndexSummary.sourceLabel})`
+                        : isDesktop
+                          ? 'Auto-detected from .minecraft/assets/ on project open'
+                          : 'Stored outside .jar inside .minecraft/assets/'}
+                    </div>
+                  </div>
+                  <ToolButton size="xs" onClick={() => assetsInputRef.current?.click()}>
+                    <PixelIcon name="volume" size={16} />
+                    Load assets/
+                  </ToolButton>
+                  <input
+                    ref={assetsInputRef}
+                    type="file"
+                    webkitdirectory=""
+                    multiple
+                    className="hidden"
+                    onChange={async (e) => {
+                      const files = e.target.files;
+                      if (files && files.length > 0) {
+                        await loadVanillaSoundsFromFolder(files);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
                 </div>
 
                 {!selectedJar && (

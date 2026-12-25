@@ -31,6 +31,8 @@ export const TopMenuBar: React.FC = () => {
     setActiveModal,
     openHelpCenter,
     importJar,
+    loadVanillaSoundsFromFolder,
+    soundIndexSummary,
     navMode,
     setNavMode,
     preferences,
@@ -48,6 +50,7 @@ export const TopMenuBar: React.FC = () => {
   const [pushMenuOpen, setPushMenuOpen] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
   const jarInputRef = useRef<HTMLInputElement>(null);
+  const assetsInputRef = useRef<HTMLInputElement>(null);
   const packitupInputRef = useRef<HTMLInputElement>(null);
   const zipPackInputRef = useRef<HTMLInputElement>(null);
 
@@ -128,6 +131,12 @@ export const TopMenuBar: React.FC = () => {
       { label: 'Project Settings & Scope...', action: () => setActiveModal('project-settings'), disabled: !activeProject },
       { divider: true },
       { label: 'Load Version .jar...', action: () => jarInputRef.current?.click() },
+      {
+        label: soundIndexSummary
+          ? `Reload Vanilla Sounds (${soundIndexSummary.entries.length})`
+          : 'Load Vanilla Sounds (assets/ folder)...',
+        action: () => assetsInputRef.current?.click(),
+      },
     ],
     Preferences: [
       { label: 'Themes & Accent Color...', action: () => setActiveModal('preferences') },
@@ -167,6 +176,20 @@ export const TopMenuBar: React.FC = () => {
               pushToast(`Loaded ${rec.versionName}. Link it in Project Settings to view vanilla files.`, 'info');
             }
           }
+        }}
+      />
+      <input
+        ref={assetsInputRef}
+        type="file"
+        webkitdirectory=""
+        multiple
+        className="hidden"
+        onChange={async (e) => {
+          const files = e.target.files;
+          if (files && files.length > 0) {
+            await loadVanillaSoundsFromFolder(files);
+          }
+          e.target.value = '';
         }}
       />
       <input

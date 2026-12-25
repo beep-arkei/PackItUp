@@ -5,6 +5,8 @@ export type {
   NativeExportFile,
   NativeExportOptions,
   NativeJarEntry,
+  NativeSoundIndexEntry,
+  NativeSoundIndexResult,
   OpenInPaintResult,
   PackItUpDesktopBridge,
   PaintUpdatedPayload,

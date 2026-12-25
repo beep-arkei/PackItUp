@@ -6,6 +6,7 @@ import { ColorGradingPanel, canvasToPngBuffer } from './ColorGradingPanel';
 import { McmetaTimeline } from './McmetaTimeline';
 import { Texture3DPreview } from './Texture3DPreview';
 import { PixelizeModal } from './PixelizeModal';
+import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
 import { computeRecommendedDimensions } from '../../../core/pixelize';
 import { getDesktopBridge, isDesktopApp } from '../../../core/desktopBridge';
 import { ToolButton } from '../../ui/ToolButton';
@@ -72,6 +73,8 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     copy.getContext('2d')!.drawImage(src, 0, 0);
     return copy;
   };
+
+  const [showCloneModal, setShowCloneModal] = useState(false);
 
   // Open in Paint live-sync session
   const [paintSessionId, setPaintSessionId] = useState<string | null>(null);
@@ -303,6 +306,28 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   };
 
+  const handleCloneApply = async (payload: CloneSelectionPayload) => {
+    const fileName = payload.sourcePath.split('/').pop() ?? 'cloned.png';
+    if (payload.action === 'save-now') {
+      await saveAssetEdit(path, payload.data, { markStatus: 'completed', mimeType: 'image/png' });
+      const c = await decodeImageBufferToCanvas(payload.data, 'image/png');
+      applyRawCanvas(c, `Cloned & saved ${fileName} → ${path.split('/').pop()}.`);
+      return;
+    }
+    const c = await decodeImageBufferToCanvas(payload.data, payload.mimeType || 'image/png');
+    if (payload.action === 'insert-layer') {
+      const imgData = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+      if (pixelCanvasRef.current && mode === 'pixel') {
+        pixelCanvasRef.current.addLayerWithUndo(imgData, fileName.replace(/\.png$/i, ''));
+        pushToast(`Added ${fileName} as new layer (Ctrl+Z to undo).`, 'success');
+      } else {
+        applyRawCanvas(c, `Cloned ${fileName}. Click Save Edit to store.`);
+      }
+      return;
+    }
+    handleIncomingCanvas(c, fileName);
+  };
+
   const openPixelizeForCurrent = () => {
     const src = pixelCanvasRef.current?.getActiveLayerCanvas() ?? liveCanvasRef.current;
     if (!src) return;
@@ -436,6 +461,10 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             <PixelIcon name="palette" size={16} />
             Open in Paint
           </ToolButton>
+          <ToolButton size="xs" variant="ghost" title="Clone from another Minecraft texture" onClick={() => setShowCloneModal(true)}>
+            <PixelIcon name="copy" size={16} />
+            Clone From...
+          </ToolButton>
           <ToolButton size="xs" variant="ghost" title="Import image from PC" onClick={() => importInputRef.current?.click()}>
             <PixelIcon name="upload" size={16} />
             Import
@@ -562,6 +591,13 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             }
             setPixelizeState(null);
           }}
+        />
+      )}
+      {showCloneModal && (
+        <CloneAssetModal
+          targetPath={path}
+          onApply={handleCloneApply}
+          onClose={() => setShowCloneModal(false)}
         />
       )}
     </div>

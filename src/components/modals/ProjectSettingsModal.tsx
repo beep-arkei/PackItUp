@@ -5,7 +5,16 @@ import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 
 export const ProjectSettingsModal: React.FC = () => {
-  const { activeProject, updateActiveProject, jars, setActiveModal, pushToast } = useProject();
+  const {
+    activeProject,
+    updateActiveProject,
+    jars,
+    setActiveModal,
+    pushToast,
+    soundIndexSummary,
+    loadVanillaSoundsFromFolder,
+    selectVanillaSoundIndex,
+  } = useProject();
   const [name, setName] = useState(activeProject?.name ?? '');
   const [targetResolution, setTargetResolution] = useState(activeProject?.targetResolution ?? 16);
   const [enabledCategories, setEnabledCategories] = useState<AssetCategory[]>(
@@ -16,6 +25,7 @@ export const ProjectSettingsModal: React.FC = () => {
     activeProject?.packIconBase64 ?? null
   );
   const iconRef = useRef<HTMLInputElement>(null);
+  const assetsRef = useRef<HTMLInputElement>(null);
 
   if (!activeProject) return null;
 
@@ -109,6 +119,48 @@ export const ProjectSettingsModal: React.FC = () => {
                   reader.readAsDataURL(f);
                 }}
               />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="inspector-heading">Vanilla Sounds Index (.minecraft/assets/)</span>
+            <div className="p-2.5 bg-[var(--bg-elevated)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+              <div className="font-mono-tech text-[11px] text-[var(--text-secondary)]">
+                {soundIndexSummary
+                  ? `${soundIndexSummary.entries.length} sounds via ${soundIndexSummary.sourceLabel}`
+                  : 'No vanilla sound index loaded yet'}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {soundIndexSummary && soundIndexSummary.availableIndexes.length > 1 && (
+                  <select
+                    value={soundIndexSummary.indexId}
+                    onChange={(e) => void selectVanillaSoundIndex(e.target.value)}
+                    className="h-7 px-1.5 font-mono-tech text-[11px] bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
+                  >
+                    {soundIndexSummary.availableIndexes.map((id) => (
+                      <option key={id} value={id}>
+                        {id}.json
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <ToolButton size="xs" onClick={() => assetsRef.current?.click()}>
+                  <PixelIcon name="volume" size={16} />
+                  Load assets/
+                </ToolButton>
+                <input
+                  ref={assetsRef}
+                  type="file"
+                  webkitdirectory=""
+                  multiple
+                  className="hidden"
+                  onChange={async (e) => {
+                    const files = e.target.files;
+                    if (files && files.length > 0) await loadVanillaSoundsFromFolder(files);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
             </div>
           </div>
 

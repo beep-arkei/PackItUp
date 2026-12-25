@@ -1,5 +1,10 @@
 import type { StorageMode } from './types';
 import { isDesktopApp } from './desktopBridge';
+import {
+  parseMinecraftAssetIndexJson,
+  pickPreferredIndexId,
+  type SoundIndexSummary,
+} from './assetIndexLoader';
 
 export interface DirectoryPickerWindow extends Window {
   showDirectoryPicker?: (options?: {
@@ -152,6 +157,77 @@ export async function syncDeltaToResourcePacksDir(
   }
 
   return { location: `${targetRoot.name}/${safeName}`, writtenCount, deletedCount };
+}
+
+export async function loadAssetIndexFromDirHandle(
+  rootHandle: FileSystemDirectoryHandle,
+  versionName?: string,
+  explicitIndexId?: string
+): Promise<SoundIndexSummary | null> {
+  try {
+    const assetsDir = await rootHandle.getDirectoryHandle('assets');
+    const indexesDir = await assetsDir.getDirectoryHandle('indexes');
+    const availableIndexes: string[] = [];
+    for await (const [name, entry] of (indexesDir as unknown as {
+      entries: () => AsyncIterable<[string, FileSystemHandle]>;
+    }).entries()) {
+      if (entry.kind === 'file' && name.toLowerCase().endsWith('.json')) {
+        availableIndexes.push(name.replace(/\.json$/i, ''));
+      }
+    }
+    availableIndexes.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    if (availableIndexes.length === 0) return null;
+
+    let preferredId = explicitIndexId;
+    if (!preferredId && versionName) {
+      try {
+        const versionsDir = await rootHandle.getDirectoryHandle('versions');
+        const verDir = await versionsDir.getDirectoryHandle(versionName);
+        const verFileHandle = await verDir.getFileHandle(`${versionName}.json`);
+        const rawVer = JSON.parse(await (await verFileHandle.getFile()).text()) as {
+          assetIndex?: { id?: string };
+          assets?: string;
+        };
+        preferredId = rawVer.assetIndex?.id ?? rawVer.assets;
+      } catch {
+        // fallback to newest index
+      }
+    }
+
+    const chosenId = pickPreferredIndexId(availableIndexes, preferredId);
+    if (!chosenId) return null;
+
+    const idxHandle = await indexesDir.getFileHandle(`${chosenId}.json`);
+    const rawJson = await (await idxHandle.getFile()).text();
+    const entries = parseMinecraftAssetIndexJson(rawJson);
+
+    return {
+      indexId: chosenId,
+      sourceLabel: `assets/indexes/${chosenId}.json`,
+      entries,
+      availableIndexes,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function readAssetObjectFromDirHandle(
+  rootHandle: FileSystemDirectoryHandle,
+  hash: string
+): Promise<ArrayBuffer | null> {
+  if (!/^[a-f0-9]{40}$/i.test(hash)) return null;
+  const cleanHash = hash.toLowerCase();
+  try {
+    const assetsDir = await rootHandle.getDirectoryHandle('assets');
+    const objectsDir = await assetsDir.getDirectoryHandle('objects');
+    const bucketDir = await objectsDir.getDirectoryHandle(cleanHash.slice(0, 2));
+    const fileHandle = await bucketDir.getFileHandle(cleanHash);
+    const file = await fileHandle.getFile();
+    return await file.arrayBuffer();
+  } catch {
+    return null;
+  }
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

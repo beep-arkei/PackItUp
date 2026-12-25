@@ -54,6 +54,18 @@ export interface PaintUpdatedPayload {
   data: Uint8Array;
 }
 
+export interface NativeSoundIndexEntry {
+  path: string;
+  hash: string;
+  sizeBytes: number;
+}
+
+export interface NativeSoundIndexResult {
+  indexId: string;
+  availableIndexes: string[];
+  entries: NativeSoundIndexEntry[];
+}
+
 export interface PackItUpDesktopBridge {
   getEnvironment: () => Promise<NativeEnvironmentInfo>;
   browseMinecraftDir: () => Promise<string | null>;
@@ -70,4 +82,10 @@ export interface PackItUpDesktopBridge {
   openInPaint: (suggestedName: string, pngBytes: Uint8Array) => Promise<OpenInPaintResult>;
   stopPaintWatch: (sessionId: string) => Promise<void>;
   onPaintFileUpdated: (cb: (payload: PaintUpdatedPayload) => void) => () => void;
+  resolveAssetIndex: (
+    minecraftDir: string,
+    versionName?: string,
+    explicitIndexId?: string
+  ) => Promise<NativeSoundIndexResult | null>;
+  readAssetObject: (minecraftDir: string, hash: string) => Promise<Uint8Array | null>;
 }

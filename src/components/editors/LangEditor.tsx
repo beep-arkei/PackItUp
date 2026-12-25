@@ -5,6 +5,7 @@ import { MinecraftTextPreview } from '../ui/MinecraftTextPreview';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
+import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
 
 export const LangEditor: React.FC<{ path: string }> = ({ path }) => {
   const { readAssetData, readVanillaAssetData, saveAssetEdit, pushToast } = useProject();
@@ -13,6 +14,7 @@ export const LangEditor: React.FC<{ path: string }> = ({ path }) => {
   const [search, setSearch] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [onlyEdited, setOnlyEdited] = useState(false);
+  const [showCloneModal, setShowCloneModal] = useState(false);
   const [pageSize, setPageSize] = useState(120);
   const [missing, setMissing] = useState(false);
 
@@ -54,6 +56,20 @@ export const LangEditor: React.FC<{ path: string }> = ({ path }) => {
       .sort();
   }, [vanillaMap, customMap, search, onlyEdited]);
 
+  const handleCloneApply = async (payload: CloneSelectionPayload) => {
+    const text = new TextDecoder().decode(payload.data);
+    try {
+      const parsed = JSON.parse(text) as Record<string, string>;
+      setCustomMap(parsed);
+      if (payload.action === 'save-now') {
+        await saveAssetEdit(path, JSON.stringify(parsed, null, 2), { markStatus: 'completed', mimeType: 'application/json' });
+      }
+      pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
+    } catch {
+      pushToast('Cloned file is not valid language JSON.', 'error');
+    }
+  };
+
   const handleSave = async () => {
     await saveAssetEdit(path, JSON.stringify(customMap, null, 2), { mimeType: 'application/json' });
     pushToast(`Saved ${path.split('/').pop()}.`, 'success');
@@ -92,10 +108,16 @@ export const LangEditor: React.FC<{ path: string }> = ({ path }) => {
             {allKeys.length} keys
           </span>
         </div>
-        <ToolButton size="xs" variant="primary" onClick={() => void handleSave()}>
-          <PixelIcon name="save" size={16} />
-          Save Language
-        </ToolButton>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <ToolButton size="xs" variant="ghost" onClick={() => setShowCloneModal(true)}>
+            <PixelIcon name="copy" size={16} />
+            Clone From...
+          </ToolButton>
+          <ToolButton size="xs" variant="primary" onClick={() => void handleSave()}>
+            <PixelIcon name="save" size={16} />
+            Save Language
+          </ToolButton>
+        </div>
       </div>
 
       {/* § Formatting Toolbar + Live Dark-Purple Tooltip Preview */}
@@ -189,6 +211,9 @@ export const LangEditor: React.FC<{ path: string }> = ({ path }) => {
           </button>
         )}
       </div>
+      {showCloneModal && (
+        <CloneAssetModal targetPath={path} onApply={handleCloneApply} onClose={() => setShowCloneModal(false)} />
+      )}
     </div>
   );
 };

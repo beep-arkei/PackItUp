@@ -30,7 +30,20 @@ import {
   savePreferences,
   type AssetIndexEntry,
 } from '../core/db';
-import { detectStorageMode, pickMinecraftDirectory, scanDirectoryHandleForJars, syncDeltaToResourcePacksDir } from '../core/fileAdapter';
+import {
+  detectStorageMode,
+  loadAssetIndexFromDirHandle,
+  pickMinecraftDirectory,
+  readAssetObjectFromDirHandle,
+  scanDirectoryHandleForJars,
+  syncDeltaToResourcePacksDir,
+} from '../core/fileAdapter';
+import {
+  loadSoundIndexFromFileList,
+  parseMinecraftAssetIndexJson,
+  type SoundIndexEntry,
+  type SoundIndexSummary,
+} from '../core/assetIndexLoader';
 import { getDesktopBridge, type NativeJarEntry } from '../core/desktopBridge';
 import { loadJarFile, base64ToArrayBuffer, mimeFromPath, readPngDimensions, type LoadProgress, type LoadedPackData } from '../core/jarLoader';
 import { buildPackMcmeta } from '../core/minecraftVersions';
@@ -84,6 +97,12 @@ interface ProjectContextValue {
   removeJar: (jarId: string) => Promise<void>;
   jarLoadProgress: LoadProgress | null;
   clearJarProgress: () => void;
+
+  // Lazy Minecraft Asset Index sounds (outside .jar)
+  soundIndexSummary: SoundIndexSummary | null;
+  loadVanillaSoundsFromFolder: (files: FileList | File[], explicitIndexId?: string) => Promise<number>;
+  selectVanillaSoundIndex: (indexId: string) => Promise<void>;
+  refreshNativeSounds: (versionName?: string, explicitIndexId?: string) => Promise<void>;
 
   // Active session
   screen: 'launcher' | 'workspace';
@@ -176,6 +195,10 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [screen, setScreen] = useState<'launcher' | 'workspace'>('launcher');
   const [activeProject, setActiveProject] = useState<ProjectConfig | null>(null);
   const [jarIndex, setJarIndex] = useState<AssetIndexEntry[]>([]);
+  const [soundIndexSummary, setSoundIndexSummary] = useState<SoundIndexSummary | null>(null);
+  const universalSoundFilesRef = useRef<Map<string, File>>(new Map());
+  const universalIndexFilesRef = useRef<Map<string, File>>(new Map());
+  const soundObjectCacheRef = useRef<Map<string, ArrayBuffer>>(new Map());
   const [editsMap, setEditsMap] = useState<Map<string, StoredBinary>>(new Map());
   const [textCache, setTextCache] = useState<Map<string, string>>(new Map());
 
@@ -327,14 +350,96 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [updatePreferences]
   );
 
+  const refreshNativeSounds = useCallback(
+    async (versionName?: string, explicitIndexId?: string) => {
+      const bridge = getDesktopBridge();
+      if (!bridge || !nativeMinecraftPath) return;
+      const res = await bridge.resolveAssetIndex(nativeMinecraftPath, versionName, explicitIndexId);
+      if (!res) return;
+      soundObjectCacheRef.current.clear();
+      setSoundIndexSummary({
+        indexId: res.indexId,
+        sourceLabel: `assets/indexes/${res.indexId}.json`,
+        entries: res.entries,
+        availableIndexes: res.availableIndexes,
+      });
+    },
+    [nativeMinecraftPath]
+  );
+
+  const loadVanillaSoundsFromFolder = useCallback(
+    async (files: FileList | File[], explicitIndexId?: string): Promise<number> => {
+      const res = await loadSoundIndexFromFileList(files, explicitIndexId);
+      if (!res) {
+        pushToast('No Minecraft assets/indexes/*.json found in the selected folder.', 'warning');
+        return 0;
+      }
+      universalSoundFilesRef.current = res.fileByHash;
+      universalIndexFilesRef.current = res.indexFiles;
+      soundObjectCacheRef.current.clear();
+      setSoundIndexSummary(res.summary);
+      pushToast(
+        `Indexed ${res.summary.entries.length} vanilla sounds from ${res.summary.sourceLabel} (lazy-loaded on demand).`,
+        'success'
+      );
+      return res.summary.entries.length;
+    },
+    [pushToast]
+  );
+
+  const selectVanillaSoundIndex = useCallback(
+    async (indexId: string) => {
+      if (isDesktop) {
+        await refreshNativeSounds(activeProject?.versionName, indexId);
+        pushToast(`Switched sound index to ${indexId}.json.`, 'info');
+        return;
+      }
+      if (storageMode === 'chromium-fsa' && minecraftDirHandle) {
+        const res = await loadAssetIndexFromDirHandle(
+          minecraftDirHandle,
+          activeProject?.versionName,
+          indexId
+        );
+        if (res) {
+          soundObjectCacheRef.current.clear();
+          setSoundIndexSummary(res);
+          pushToast(`Switched sound index to ${indexId}.json (${res.entries.length} sounds).`, 'info');
+        }
+        return;
+      }
+      const idxFile = universalIndexFilesRef.current.get(indexId);
+      if (!idxFile) return;
+      const entries = parseMinecraftAssetIndexJson(await idxFile.text());
+      soundObjectCacheRef.current.clear();
+      setSoundIndexSummary({
+        indexId,
+        sourceLabel: `assets/indexes/${indexId}.json`,
+        entries,
+        availableIndexes: Array.from(universalIndexFilesRef.current.keys()).sort((a, b) =>
+          b.localeCompare(a, undefined, { numeric: true })
+        ),
+      });
+      pushToast(`Switched sound index to ${indexId}.json (${entries.length} sounds).`, 'info');
+    },
+    [isDesktop, storageMode, minecraftDirHandle, activeProject?.versionName, refreshNativeSounds, pushToast]
+  );
+
   const connectMinecraftFolder = useCallback(async (): Promise<File[]> => {
     const handle = await pickMinecraftDirectory();
     if (!handle) return [];
     setMinecraftDirHandle(handle);
     const found = await scanDirectoryHandleForJars(handle);
-    pushToast(`Connected folder "${handle.name}" (${found.length} JAR${found.length === 1 ? '' : 's'} detected).`, 'success');
+    const idx = await loadAssetIndexFromDirHandle(handle, activeProject?.versionName);
+    if (idx) {
+      soundObjectCacheRef.current.clear();
+      setSoundIndexSummary(idx);
+    }
+    pushToast(
+      `Connected folder "${handle.name}" (${found.length} JAR${found.length === 1 ? '' : 's'}${idx ? `, ${idx.entries.length} sounds` : ''}).`,
+      'success'
+    );
     return found;
-  }, [pushToast]);
+  }, [activeProject?.versionName, pushToast]);
 
   const browseNativeMinecraftDir = useCallback(async () => {
     const bridge = getDesktopBridge();
@@ -433,7 +538,32 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSelectedPaths(new Set());
     setBatchGradingActive(false);
     setScreen('workspace');
-  }, []);
+
+    // Auto-resolve Minecraft asset index for lazy-loaded .ogg sounds & sounds.json
+    if (isDesktop && nativeMinecraftPath) {
+      const bridge = getDesktopBridge();
+      if (bridge) {
+        void bridge.resolveAssetIndex(nativeMinecraftPath, proj.versionName).then((res) => {
+          if (res) {
+            soundObjectCacheRef.current.clear();
+            setSoundIndexSummary({
+              indexId: res.indexId,
+              sourceLabel: `assets/indexes/${res.indexId}.json`,
+              entries: res.entries,
+              availableIndexes: res.availableIndexes,
+            });
+          }
+        });
+      }
+    } else if (storageMode === 'chromium-fsa' && minecraftDirHandle) {
+      void loadAssetIndexFromDirHandle(minecraftDirHandle, proj.versionName).then((res) => {
+        if (res) {
+          soundObjectCacheRef.current.clear();
+          setSoundIndexSummary(res);
+        }
+      });
+    }
+  }, [isDesktop, nativeMinecraftPath, storageMode, minecraftDirHandle]);
 
   const createProject = useCallback(
     async (config: ProjectConfig, initialPack?: LoadedPackData | null) => {
@@ -554,7 +684,25 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
     }
 
-    // Custom/edited paths not in JAR
+    // Lazy-indexed vanilla sounds & sounds.json from .minecraft/assets/
+    if (soundIndexSummary) {
+      for (const sEntry of soundIndexSummary.entries) {
+        if (map.has(sEntry.path)) continue;
+        const tags = classifyAssetPath(sEntry.path);
+        const edit = editsMap.get(sEntry.path);
+        const status = activeProject.statuses[sEntry.path] ?? (edit ? 'wip' : 'vanilla');
+        map.set(sEntry.path, {
+          path: sEntry.path,
+          tags,
+          status,
+          edited: Boolean(edit),
+          source: edit ? 'edit' : 'vanilla',
+          sizeBytes: edit?.data.byteLength ?? sEntry.sizeBytes,
+        });
+      }
+    }
+
+    // Custom/edited paths not in JAR or sound index
     for (const [path, edit] of editsMap.entries()) {
       if (map.has(path)) continue;
       const tags = classifyAssetPath(path);
@@ -591,7 +739,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
     filtered.sort((a, b) => a.path.localeCompare(b.path));
     return { assets: filtered, allAssetsCount: all.length };
-  }, [activeProject, jarIndex, editsMap]);
+  }, [activeProject, jarIndex, editsMap, soundIndexSummary]);
 
   const issues = useMemo<ValidationIssue[]>(() => {
     if (!activeProject) return [];
@@ -614,13 +762,69 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return { total: assets.length, completed, wip, ignored, vanilla, percent };
   }, [assets]);
 
+  const soundIndexMap = useMemo(() => {
+    const map = new Map<string, SoundIndexEntry>();
+    if (soundIndexSummary) {
+      for (const e of soundIndexSummary.entries) map.set(e.path, e);
+    }
+    return map;
+  }, [soundIndexSummary]);
+
   const readVanillaAssetData = useCallback(
     async (path: string): Promise<StoredBinary | null> => {
-      if (!activeProject?.jarId) return null;
-      const item = await getJarAsset(activeProject.jarId, path);
-      return item ?? null;
+      if (activeProject?.jarId) {
+        const item = await getJarAsset(activeProject.jarId, path);
+        if (item) return item;
+      }
+
+      const soundEntry = soundIndexMap.get(path);
+      if (!soundEntry) return null;
+
+      // Check bounded LRU memory cache
+      const cached = soundObjectCacheRef.current.get(soundEntry.hash);
+      if (cached) {
+        return {
+          key: `sound::${path}`,
+          ownerId: soundIndexSummary?.indexId ?? 'assets',
+          path,
+          data: cached.slice(0),
+          mimeType: mimeFromPath(path),
+          updatedAt: Date.now(),
+        };
+      }
+
+      let data: ArrayBuffer | null = null;
+      if (isDesktop && nativeMinecraftPath) {
+        const bridge = getDesktopBridge();
+        const bytes = await bridge?.readAssetObject(nativeMinecraftPath, soundEntry.hash);
+        if (bytes) data = bytes.slice().buffer;
+      } else if (storageMode === 'chromium-fsa' && minecraftDirHandle) {
+        data = await readAssetObjectFromDirHandle(minecraftDirHandle, soundEntry.hash);
+      } else {
+        const f = universalSoundFilesRef.current.get(soundEntry.hash);
+        if (f) data = await f.arrayBuffer();
+      }
+
+      if (!data) return null;
+
+      // LRU cap at 40 entries
+      const cache = soundObjectCacheRef.current;
+      if (cache.size >= 40) {
+        const firstKey = cache.keys().next().value;
+        if (firstKey) cache.delete(firstKey);
+      }
+      cache.set(soundEntry.hash, data);
+
+      return {
+        key: `sound::${path}`,
+        ownerId: soundIndexSummary?.indexId ?? 'assets',
+        path,
+        data: data.slice(0),
+        mimeType: mimeFromPath(path),
+        updatedAt: Date.now(),
+      };
     },
-    [activeProject]
+    [activeProject, soundIndexMap, soundIndexSummary, isDesktop, nativeMinecraftPath, storageMode, minecraftDirHandle]
   );
 
   const readAssetData = useCallback(
@@ -1063,6 +1267,10 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         removeJar,
         jarLoadProgress,
         clearJarProgress,
+        soundIndexSummary,
+        loadVanillaSoundsFromFolder,
+        selectVanillaSoundIndex,
+        refreshNativeSounds,
         screen,
         activeProject,
         assets,

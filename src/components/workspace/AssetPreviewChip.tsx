@@ -80,7 +80,8 @@ export const AssetPreviewChip: React.FC<{ asset: AssetEntry; size?: number }> = 
       }
       const bin = await readAssetData(asset.path);
       if (!bin) return;
-      const url = URL.createObjectURL(new Blob([bin.data], { type: bin.mimeType || 'audio/ogg' }));
+      audioRef.current?.pause();
+      const url = URL.createObjectURL(new Blob([bin.data.slice()], { type: bin.mimeType || 'audio/ogg' }));
       const audio = new Audio(url);
       audioRef.current = audio;
       audio.onended = () => {

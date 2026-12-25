@@ -37,6 +37,10 @@ const bridge: PackItUpDesktopBridge = {
       ipcRenderer.removeListener('packitup:paint-updated', listener);
     };
   },
+  resolveAssetIndex: (minecraftDir: string, versionName?: string, explicitIndexId?: string) =>
+    ipcRenderer.invoke('packitup:resolve-asset-index', minecraftDir, versionName, explicitIndexId),
+  readAssetObject: (minecraftDir: string, hash: string) =>
+    ipcRenderer.invoke('packitup:read-asset-object', minecraftDir, hash),
 };
 
 contextBridge.exposeInMainWorld('packitupDesktop', bridge);

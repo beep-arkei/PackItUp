@@ -4,6 +4,7 @@ import type { AssetStatus } from '../../core/types';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
+import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
 
 export const GenericJsonTextEditor: React.FC<{ path: string }> = ({ path }) => {
   const {
@@ -20,6 +21,7 @@ export const GenericJsonTextEditor: React.FC<{ path: string }> = ({ path }) => {
   const [text, setText] = useState('');
   const [vanillaText, setVanillaText] = useState<string | null>(null);
   const [showCompare, setShowCompare] = useState(false);
+  const [showCloneModal, setShowCloneModal] = useState(false);
   const [missing, setMissing] = useState(false);
 
   const isJson = path.toLowerCase().endsWith('.json') || path.toLowerCase().endsWith('.mcmeta');
@@ -64,6 +66,19 @@ export const GenericJsonTextEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   };
 
+  const handleCloneApply = async (payload: CloneSelectionPayload) => {
+    const nextText = new TextDecoder().decode(payload.data);
+    setText(nextText);
+    if (payload.action === 'save-now') {
+      await saveAssetEdit(path, nextText, {
+        markStatus: 'completed',
+        mimeType: isJson ? 'application/json' : 'text/plain',
+      });
+      refreshTextValidation(path, nextText);
+    }
+    pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
+  };
+
   const handleSave = async () => {
     if (isJson && jsonError) {
       pushToast(`Invalid JSON: ${jsonError}`, 'error');
@@ -97,6 +112,10 @@ export const GenericJsonTextEditor: React.FC<{ path: string }> = ({ path }) => {
           </span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          <ToolButton size="xs" variant="ghost" onClick={() => setShowCloneModal(true)}>
+            <PixelIcon name="copy" size={16} />
+            Clone From...
+          </ToolButton>
           {isJson && (
             <ToolButton size="xs" variant="ghost" onClick={handleFormat}>
               Format JSON
@@ -168,6 +187,9 @@ export const GenericJsonTextEditor: React.FC<{ path: string }> = ({ path }) => {
           />
         </div>
       </div>
+      {showCloneModal && (
+        <CloneAssetModal targetPath={path} onApply={handleCloneApply} onClose={() => setShowCloneModal(false)} />
+      )}
     </div>
   );
 };

@@ -13,6 +13,7 @@ import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
+import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
 
 interface ItemModelNode {
   type?: string;
@@ -99,6 +100,7 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
 
   const [data, setData] = useState<ItemDefinitionJson>({});
   const [rawMode, setRawMode] = useState(false);
+  const [showCloneModal, setShowCloneModal] = useState(false);
   const [rawText, setRawText] = useState('{}');
   const [missing, setMissing] = useState(false);
   const [activeBranchIdx, setActiveBranchIdx] = useState(0);
@@ -257,6 +259,21 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
     };
   }, [previewRefs, rawMode, readAssetData, readJsonByPath]);
 
+  const handleCloneApply = async (payload: CloneSelectionPayload) => {
+    const text = new TextDecoder().decode(payload.data);
+    if (payload.action === 'save-now') {
+      await saveAssetEdit(path, text, { markStatus: 'completed', mimeType: 'application/json' });
+      refreshTextValidation(path, text);
+    }
+    setRawText(text);
+    try {
+      setData(JSON.parse(text) as ItemDefinitionJson);
+    } catch {
+      setRawMode(true);
+    }
+    pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
+  };
+
   const handleSave = async () => {
     const out = rawMode ? rawText : JSON.stringify(data, null, 2);
     try {
@@ -325,6 +342,10 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
               Reset
             </ToolButton>
           )}
+          <ToolButton size="xs" variant="ghost" onClick={() => setShowCloneModal(true)}>
+            <PixelIcon name="copy" size={16} />
+            Clone From...
+          </ToolButton>
           <ToolButton
             size="xs"
             active={rawMode}
@@ -529,6 +550,9 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
             </div>
           </aside>
         </div>
+      )}
+      {showCloneModal && (
+        <CloneAssetModal targetPath={path} onApply={handleCloneApply} onClose={() => setShowCloneModal(false)} />
       )}
     </div>
   );

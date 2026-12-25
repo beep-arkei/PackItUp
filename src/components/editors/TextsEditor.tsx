@@ -3,12 +3,14 @@ import { useProject } from '../../state/ProjectContext';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
+import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
 
 export const TextsEditor: React.FC<{ path: string }> = ({ path }) => {
   const { readAssetData, saveAssetEdit, pushToast } = useProject();
   const [lines, setLines] = useState<string[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [newLine, setNewLine] = useState('');
+  const [showCloneModal, setShowCloneModal] = useState(false);
   const [missing, setMissing] = useState(false);
 
   const isSplashes = path.toLowerCase().endsWith('splashes.txt');
@@ -26,6 +28,16 @@ export const TextsEditor: React.FC<{ path: string }> = ({ path }) => {
     });
   }, [path, readAssetData]);
 
+  const handleCloneApply = async (payload: CloneSelectionPayload) => {
+    const text = new TextDecoder().decode(payload.data);
+    setLines(text.split(/\r?\n/));
+    setSelectedIdx(0);
+    if (payload.action === 'save-now') {
+      await saveAssetEdit(path, text, { markStatus: 'completed', mimeType: 'text/plain' });
+    }
+    pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
+  };
+
   const handleSave = async () => {
     await saveAssetEdit(path, lines.join('\n'), { mimeType: 'text/plain' });
     pushToast(`Saved ${path.split('/').pop()}.`, 'success');
@@ -41,10 +53,16 @@ export const TextsEditor: React.FC<{ path: string }> = ({ path }) => {
         <span className="font-mono-tech text-[11px] text-[var(--text-secondary)]">
           {path} — {lines.length} lines
         </span>
-        <ToolButton size="xs" variant="primary" onClick={() => void handleSave()}>
-          <PixelIcon name="save" size={16} />
-          Save Text
-        </ToolButton>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <ToolButton size="xs" variant="ghost" onClick={() => setShowCloneModal(true)}>
+            <PixelIcon name="copy" size={16} />
+            Clone From...
+          </ToolButton>
+          <ToolButton size="xs" variant="primary" onClick={() => void handleSave()}>
+            <PixelIcon name="save" size={16} />
+            Save Text
+          </ToolButton>
+        </div>
       </div>
 
       {/* Live tilted yellow splash preview */}
@@ -125,6 +143,9 @@ export const TextsEditor: React.FC<{ path: string }> = ({ path }) => {
           </div>
         ))}
       </div>
+      {showCloneModal && (
+        <CloneAssetModal targetPath={path} onApply={handleCloneApply} onClose={() => setShowCloneModal(false)} />
+      )}
     </div>
   );
 };

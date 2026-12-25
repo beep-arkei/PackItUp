@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
 import { buildDynamicTree, buildSubjectGroups, type VirtualTreeNode } from '../../core/assetMeta';
 import type { AssetEntry, AssetStatus, NavViewMode, TreeTagKey } from '../../core/types';
 import { PixelIcon, type PixelIconName } from '../ui/PixelIcon';
 import { ToolButton } from '../ui/ToolButton';
 import { AssetPreviewChip } from './AssetPreviewChip';
+import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
 
 const STATUS_COLOR: Record<AssetStatus, string> = {
   vanilla: 'var(--status-vanilla)',
@@ -74,6 +75,10 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
     setTreeTagOrder,
     setAssetStatuses,
     resetAssetToVanilla,
+    saveAssetEdit,
+    soundIndexSummary,
+    loadVanillaSoundsFromFolder,
+    pushToast,
     issues,
   } = useProject();
 
@@ -85,6 +90,30 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['assets', 'assets/minecraft', 'assets/minecraft/textures', 'assets/minecraft/textures/block', 'root/mediaType:texture']));
   const [dragTagIdx, setDragTagIdx] = useState<number | null>(null);
   const [renderLimit, setRenderLimit] = useState(180);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; asset: AssetEntry } | null>(null);
+  const [cloneTargetPath, setCloneTargetPath] = useState<string | null>(null);
+  const assetsFolderRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('contextmenu', close);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('contextmenu', close);
+    };
+  }, [ctxMenu]);
+
+  const handleNavCloneApply = async (payload: CloneSelectionPayload) => {
+    if (!cloneTargetPath) return;
+    await saveAssetEdit(cloneTargetPath, payload.data, {
+      markStatus: payload.action === 'save-now' ? 'completed' : 'wip',
+      mimeType: payload.mimeType,
+    });
+    pushToast(`Cloned ${payload.sourcePath.split('/').pop()} → ${cloneTargetPath.split('/').pop()}.`, 'success');
+    setActivePath(cloneTargetPath);
+  };
 
   const mismatchSet = useMemo(() => {
     const s = new Set<string>();
@@ -136,6 +165,11 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
         onClick={() => {
           setBatchGradingActive(false);
           setActivePath(asset.path);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 200), y: Math.min(e.clientY, window.innerHeight - 210), asset });
         }}
         className={`h-7 pr-2 flex items-center gap-1.5 text-[11px] cursor-pointer select-none transition-colors duration-75 ${
           isActive
@@ -561,6 +595,29 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
       )}
 
       {/* Body */}
+      <input
+        ref={assetsFolderRef}
+        type="file"
+        webkitdirectory=""
+        multiple
+        className="hidden"
+        onChange={async (e) => {
+          const files = e.target.files;
+          if (files && files.length > 0) await loadVanillaSoundsFromFolder(files);
+          e.target.value = '';
+        }}
+      />
+      {!soundIndexSummary && (
+        <div className="px-2.5 py-2 shrink-0 bg-[var(--bg-elevated)] border-b border-[var(--border)] flex items-center justify-between gap-2">
+          <span className="text-[10px] text-[var(--text-muted)] leading-tight">
+            Vanilla sounds live in <span className="font-mono-tech">.minecraft/assets/</span>.
+          </span>
+          <ToolButton size="xs" onClick={() => assetsFolderRef.current?.click()} className="shrink-0">
+            <PixelIcon name="volume" size={16} />
+            Load
+          </ToolButton>
+        </div>
+      )}
       <div className="flex-1 min-h-0 overflow-auto">
         {navMode === 'issues' ? (
           issues.length === 0 ? (
@@ -617,6 +674,51 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
           renderListBody(filteredAssets)
         )}
       </div>
+
+      {/* Right-Click Context Menu */}
+      {ctxMenu && (
+        <div
+          className="fixed z-[70] min-w-[190px] py-1 bg-[#18181b] border border-[#2e2e33] rounded-[2px]"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {[
+            { label: 'Open', action: () => { setBatchGradingActive(false); setActivePath(ctxMenu.asset.path); } },
+            { label: 'Clone From Another File...', action: () => setCloneTargetPath(ctxMenu.asset.path) },
+            { divider: true },
+            { label: 'Mark Completed', action: () => void setAssetStatuses([ctxMenu.asset.path], 'completed') },
+            { label: 'Mark WIP', action: () => void setAssetStatuses([ctxMenu.asset.path], 'wip') },
+            { label: 'Mark Ignored', action: () => void setAssetStatuses([ctxMenu.asset.path], 'ignored') },
+            ...(ctxMenu.asset.edited
+              ? [{ divider: true }, { label: 'Reset to Vanilla', action: () => void resetAssetToVanilla([ctxMenu.asset.path]) }]
+              : []),
+          ].map((item, idx) =>
+            'divider' in item && item.divider ? (
+              <div key={idx} className="my-1 h-px bg-[#2e2e33]" />
+            ) : (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => {
+                  item.action?.();
+                  setCtxMenu(null);
+                }}
+                className="w-full h-7 px-3 text-left text-[11px] text-[var(--text-primary)] hover:bg-[var(--accent-muted)] hover:text-[var(--accent)] cursor-pointer"
+              >
+                {item.label}
+              </button>
+            )
+          )}
+        </div>
+      )}
+
+      {cloneTargetPath && (
+        <CloneAssetModal
+          targetPath={cloneTargetPath}
+          onApply={handleNavCloneApply}
+          onClose={() => setCloneTargetPath(null)}
+        />
+      )}
     </aside>
   );
 };

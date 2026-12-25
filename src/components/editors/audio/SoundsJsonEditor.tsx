@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../../state/ProjectContext';
+import type { AssetStatus } from '../../../core/types';
+import { renderMultiTrackAndEncodeOgg } from './oggEncoder';
+import { createDefaultFxRack } from './studioTypes';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { PrecisionSlider } from '../../ui/PrecisionSlider';
@@ -21,7 +24,17 @@ interface SoundEventDef {
 }
 
 export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
-  const { assets, readAssetData, saveAssetEdit, pushToast } = useProject();
+  const {
+    assets,
+    readAssetData,
+    saveAssetEdit,
+    resetAssetToVanilla,
+    setAssetStatuses,
+    setActivePath,
+    refreshTextValidation,
+    pushToast,
+  } = useProject();
+
   const [registry, setRegistry] = useState<Record<string, SoundEventDef>>({});
   const [rawMode, setRawMode] = useState(false);
   const [rawText, setRawText] = useState('{}');
@@ -29,7 +42,12 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
   const [selectedEvent, setSelectedEvent] = useState<string | null>(null);
   const [newEventName, setNewEventName] = useState('');
   const [missing, setMissing] = useState(false);
+  const [uploadingCustom, setUploadingCustom] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const customOggInputRef = useRef<HTMLInputElement>(null);
+
+  const assetEntry = assets.find((a) => a.path === path);
+  const currentStatus: AssetStatus = assetEntry?.status ?? 'vanilla';
 
   const availableOggs = useMemo(
     () =>
@@ -44,7 +62,10 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
   );
 
   useEffect(() => {
+    let cancelled = false;
+    setMissing(false);
     void readAssetData(path).then((bin) => {
+      if (cancelled) return;
       if (!bin) {
         setMissing(true);
         return;
@@ -54,12 +75,16 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
       try {
         const parsed = JSON.parse(text) as Record<string, SoundEventDef>;
         setRegistry(parsed);
-        const first = Object.keys(parsed)[0] ?? null;
+        const first = Object.keys(parsed).sort()[0] ?? null;
         setSelectedEvent(first);
       } catch {
         setRawMode(true);
       }
     });
+    return () => {
+      cancelled = true;
+      audioRef.current?.pause();
+    };
   }, [path, readAssetData]);
 
   const filteredEvents = useMemo(() => {
@@ -78,6 +103,7 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
       return;
     }
     await saveAssetEdit(path, out, { mimeType: 'application/json' });
+    refreshTextValidation(path, out);
     setRawText(out);
     pushToast('Saved sounds.json.', 'success');
   };
@@ -90,18 +116,93 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
       return;
     }
     audioRef.current?.pause();
-    const url = URL.createObjectURL(new Blob([bin.data], { type: 'audio/ogg' }));
+    const url = URL.createObjectURL(new Blob([bin.data.slice()], { type: 'audio/ogg' }));
     const a = new Audio(url);
     audioRef.current = a;
     a.onended = () => URL.revokeObjectURL(url);
     await a.play().catch(() => undefined);
   };
 
+  const handleUploadCustomVariation = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedEvent) return;
+    setUploadingCustom(true);
+    try {
+      const safeStem =
+        file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9_]+/g, '_') || 'custom';
+      const relId = `custom/${safeStem}_${Date.now().toString().slice(-4)}`;
+      const fullPath = `assets/minecraft/sounds/${relId}.ogg`;
+
+      let oggBytes: ArrayBuffer;
+      if (file.name.toLowerCase().endsWith('.ogg')) {
+        oggBytes = await file.arrayBuffer();
+      } else {
+        const ctx = new AudioContext();
+        const decoded = await ctx.decodeAudioData((await file.arrayBuffer()).slice(0));
+        oggBytes = await renderMultiTrackAndEncodeOgg(
+          [
+            {
+              id: 't1',
+              name: 'Custom',
+              muted: false,
+              solo: false,
+              volume: 100,
+              pan: 0,
+              clips: [
+                {
+                  id: 'c1',
+                  name: file.name,
+                  buffer: decoded,
+                  startSec: 0,
+                  trimStartSec: 0,
+                  trimDurationSec: decoded.duration,
+                  fadeInSec: 0,
+                  fadeOutSec: 0,
+                  speed: 1,
+                  pitchSemitones: 0,
+                  pitchCents: 0,
+                  linkPitchSpeed: false,
+                  gainPercent: 100,
+                  reversed: false,
+                },
+              ],
+            },
+          ],
+          {
+            fxRack: createDefaultFxRack(),
+            masterVolumePercent: 100,
+            outputChannels: 1,
+            normalizePeak: false,
+            autoCrossfade: false,
+          }
+        );
+      }
+
+      await saveAssetEdit(fullPath, oggBytes, { markStatus: 'completed', mimeType: 'audio/ogg' });
+      const currentDef = registry[selectedEvent];
+      if (currentDef) {
+        setRegistry((prev) => ({
+          ...prev,
+          [selectedEvent]: {
+            ...currentDef,
+            sounds: [...currentDef.sounds, { name: relId, volume: 1, pitch: 1, weight: 1 }],
+          },
+        }));
+      }
+      pushToast(`Added custom Ogg Vorbis variation "${relId}". Click Save to update sounds.json.`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to encode custom audio', 'error');
+    } finally {
+      setUploadingCustom(false);
+    }
+  };
+
   if (missing && Object.keys(registry).length === 0) {
     return (
       <EmptyState
         title="sounds.json not loaded"
-        message="Load a Minecraft .jar or create an empty sounds.json registry."
+        message="Load your .minecraft/assets/ folder to browse vanilla sound events, or create an empty sounds.json override."
         actions={[
           {
             label: 'Create Empty sounds.json',
@@ -118,6 +219,7 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
   }
 
   const currentDef = selectedEvent ? registry[selectedEvent] : null;
+  const isSilenced = Boolean(currentDef && currentDef.replace && currentDef.sounds.length === 0);
 
   const updateCurrentDef = (patch: Partial<SoundEventDef>) => {
     if (!selectedEvent) return;
@@ -129,11 +231,34 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]">
-      <div className="h-9 px-2.5 shrink-0 flex items-center justify-between bg-[var(--bg-panel)] border-b border-[var(--border)]">
+      <input
+        ref={customOggInputRef}
+        type="file"
+        accept=".ogg,.mp3,.wav,.flac,audio/*"
+        className="hidden"
+        onChange={handleUploadCustomVariation}
+      />
+
+      <div className="h-9 px-2.5 shrink-0 flex items-center justify-between gap-2 bg-[var(--bg-panel)] border-b border-[var(--border)]">
         <span className="font-mono-tech text-[11px] text-[var(--text-secondary)]">
           sounds.json — {Object.keys(registry).length} events
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <select
+            value={currentStatus}
+            onChange={(e) => void setAssetStatuses([path], e.target.value as AssetStatus)}
+            className="h-6 px-1.5 text-[11px] bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px]"
+          >
+            <option value="vanilla">Vanilla</option>
+            <option value="wip">WIP</option>
+            <option value="completed">Completed</option>
+            <option value="ignored">Ignored</option>
+          </select>
+          {assetEntry?.edited && (
+            <ToolButton size="xs" variant="ghost" onClick={() => void resetAssetToVanilla([path])}>
+              Reset
+            </ToolButton>
+          )}
           <ToolButton
             size="xs"
             active={rawMode}
@@ -170,7 +295,7 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
       ) : (
         <div className="flex-1 min-h-0 flex">
           {/* Event List */}
-          <div className="w-[260px] shrink-0 border-r border-[var(--border)] bg-[var(--bg-panel)] flex flex-col">
+          <div className="w-[270px] shrink-0 border-r border-[var(--border)] bg-[var(--bg-panel)] flex flex-col">
             <div className="p-2 border-b border-[var(--border)] flex flex-col gap-1.5">
               <input
                 type="text"
@@ -202,20 +327,31 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
               </div>
             </div>
             <div className="flex-1 overflow-auto divide-y divide-[var(--border)]">
-              {filteredEvents.slice(0, 250).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setSelectedEvent(key)}
-                  className={`w-full px-2.5 py-1.5 text-left font-mono-tech text-[11px] truncate cursor-pointer ${
-                    selectedEvent === key
-                      ? 'bg-[var(--accent-muted)] text-[var(--accent)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                  }`}
-                >
-                  {key}
-                </button>
-              ))}
+              {filteredEvents.slice(0, 400).map((key) => {
+                const def = registry[key];
+                const muted = Boolean(def?.replace && def?.sounds?.length === 0);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setSelectedEvent(key)}
+                    className={`w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left font-mono-tech text-[11px] cursor-pointer ${
+                      selectedEvent === key
+                        ? 'bg-[var(--accent-muted)] text-[var(--accent)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    <span className="truncate">{key}</span>
+                    {muted ? (
+                      <span className="text-[9px] text-[var(--danger)] shrink-0">MUTED</span>
+                    ) : (
+                      <span className="text-[9px] text-[var(--text-muted)] shrink-0">
+                        {def?.sounds?.length ?? 0}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -225,24 +361,34 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
               <div className="text-xs text-[var(--text-muted)]">Select a sound event.</div>
             ) : (
               <div className="max-w-2xl flex flex-col gap-4">
-                <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
                   <span className="font-mono-tech text-sm font-semibold text-[var(--text-primary)]">
                     {selectedEvent}
                   </span>
-                  <ToolButton
-                    size="xs"
-                    variant="danger"
-                    onClick={() => {
-                      setRegistry((prev) => {
-                        const next = { ...prev };
-                        delete next[selectedEvent];
-                        return next;
-                      });
-                      setSelectedEvent(null);
-                    }}
-                  >
-                    Delete Event
-                  </ToolButton>
+                  <div className="flex items-center gap-1.5">
+                    <ToolButton
+                      size="xs"
+                      active={isSilenced}
+                      onClick={() => updateCurrentDef({ replace: true, sounds: [] })}
+                      title="Replace vanilla sounds with silence"
+                    >
+                      Mute / Silence Event
+                    </ToolButton>
+                    <ToolButton
+                      size="xs"
+                      variant="danger"
+                      onClick={() => {
+                        setRegistry((prev) => {
+                          const next = { ...prev };
+                          delete next[selectedEvent];
+                          return next;
+                        });
+                        setSelectedEvent(null);
+                      }}
+                    >
+                      Delete Event
+                    </ToolButton>
+                  </div>
                 </div>
 
                 <label className="flex flex-col gap-1">
@@ -259,25 +405,41 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
                 <ToggleSwitch
                   checked={Boolean(currentDef.replace)}
                   onChange={(v) => updateCurrentDef({ replace: v })}
-                  label="Replace vanilla sound variations"
+                  label='Replace all vanilla variations ("replace": true)'
                 />
 
                 <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inspector-heading">Variations ({currentDef.sounds.length})</span>
-                    <ToolButton
-                      size="xs"
-                      onClick={() => {
-                        const fallbackName = availableOggs[0] ?? 'custom/sound';
-                        updateCurrentDef({
-                          sounds: [...currentDef.sounds, { name: fallbackName, volume: 1, pitch: 1, weight: 1 }],
-                        });
-                      }}
-                    >
-                      <PixelIcon name="plus" size={16} />
-                      Add Variation
-                    </ToolButton>
+                    <div className="flex items-center gap-1.5">
+                      <ToolButton
+                        size="xs"
+                        disabled={uploadingCustom}
+                        onClick={() => customOggInputRef.current?.click()}
+                      >
+                        <PixelIcon name="upload" size={16} />
+                        {uploadingCustom ? 'Encoding...' : 'Add Custom .ogg'}
+                      </ToolButton>
+                      <ToolButton
+                        size="xs"
+                        onClick={() => {
+                          const fallbackName = availableOggs[0] ?? 'custom/sound';
+                          updateCurrentDef({
+                            sounds: [...currentDef.sounds, { name: fallbackName, volume: 1, pitch: 1, weight: 1 }],
+                          });
+                        }}
+                      >
+                        <PixelIcon name="plus" size={16} />
+                        Add Existing
+                      </ToolButton>
+                    </div>
                   </div>
+
+                  {isSilenced && (
+                    <div className="p-3 bg-[var(--bg-panel)] border border-[var(--danger)]/40 text-[11px] text-[var(--text-secondary)]">
+                      This event is silenced (<span className="font-mono-tech">replace: true, sounds: []</span>). Click Save to mute it in-game.
+                    </div>
+                  )}
 
                   {currentDef.sounds.map((raw, idx) => {
                     const entry: SoundEntry = typeof raw === 'string' ? { name: raw } : raw;
@@ -286,17 +448,26 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
                       next[idx] = { ...entry, ...p };
                       updateCurrentDef({ sounds: next });
                     };
+                    const assetPath = `assets/minecraft/sounds/${entry.name.replace(/^minecraft:/, '')}.ogg`;
                     return (
                       <div key={idx} className="p-3 bg-[var(--bg-panel)] border border-[var(--border)] flex flex-col gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           <input
                             list="packitup-ogg-list"
                             value={entry.name}
                             onChange={(e) => patchEntry({ name: e.target.value })}
-                            className="flex-1 h-7 px-2 font-mono-tech text-xs bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
+                            className="flex-1 min-w-0 h-7 px-2 font-mono-tech text-xs bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
                           />
-                          <ToolButton size="xs" onClick={() => void previewSound(entry.name)}>
+                          <ToolButton size="xs" title="Play preview" onClick={() => void previewSound(entry.name)}>
                             <PixelIcon name="play" size={16} />
+                          </ToolButton>
+                          <ToolButton
+                            size="xs"
+                            variant="ghost"
+                            title={`Open ${assetPath} in Audio Studio`}
+                            onClick={() => setActivePath(assetPath)}
+                          >
+                            <PixelIcon name="external" size={16} />
                           </ToolButton>
                           <ToolButton
                             size="xs"
@@ -318,7 +489,7 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
                     );
                   })}
                   <datalist id="packitup-ogg-list">
-                    {availableOggs.slice(0, 400).map((o) => (
+                    {availableOggs.slice(0, 500).map((o) => (
                       <option key={o} value={o} />
                     ))}
                   </datalist>
