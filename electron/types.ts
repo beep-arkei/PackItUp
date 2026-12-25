@@ -116,6 +116,8 @@ export interface PackItUpDesktopBridge {
   openInPaint: (suggestedName: string, pngBytes: Uint8Array) => Promise<OpenInPaintResult>;
   stopPaintWatch: (sessionId: string) => Promise<void>;
   onPaintFileUpdated: (cb: (payload: PaintUpdatedPayload) => void) => () => void;
+  onConfirmClose: (cb: () => void) => () => void;
+  respondConfirmClose: (shouldClose: boolean) => Promise<void>;
   resolveAssetIndex: (
     minecraftDir: string,
     versionName?: string,

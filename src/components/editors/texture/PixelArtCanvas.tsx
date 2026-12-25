@@ -32,6 +32,7 @@ interface PixelArtCanvasProps {
   initialHasZeroAlphaRgb?: boolean;
   isEmissiveEyes?: boolean;
   onCompositeChange: (canvas: HTMLCanvasElement) => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onTelemetry: (patch: { cursorX?: number | null; cursorY?: number | null; zoom?: number | null; resolution?: string | null }) => void;
   onRegisterUndoRedo: (handlers: { undo?: () => void; redo?: () => void }) => void;
 }
@@ -180,6 +181,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
   initialHasZeroAlphaRgb = false,
   isEmissiveEyes = false,
   onCompositeChange,
+  onDirtyChange,
   onTelemetry,
   onRegisterUndoRedo,
 }, ref) => {
@@ -360,6 +362,10 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     onRegisterUndoRedo({ undo, redo });
     return () => onRegisterUndoRedo({});
   }, [undo, redo, onRegisterUndoRedo]);
+
+  useEffect(() => {
+    onDirtyChange?.(undoStack.length > 0 || autoBgPreview !== null);
+  }, [undoStack.length, autoBgPreview, onDirtyChange]);
 
   // Expose imperative actions for PixelizeModal with full 50-step Undo/Redo support
   useImperativeHandle(

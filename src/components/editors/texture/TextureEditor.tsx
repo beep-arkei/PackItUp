@@ -9,6 +9,7 @@ import { PixelizeModal } from './PixelizeModal';
 import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
 import { computeTextureCanvasDimensions } from '../../../core/pixelize';
 import { decodePngRgba, encodePngRgba, hasZeroAlphaRgbPixels, isCompletelyBlankRgba, resampleRgbaNearest } from '../../../core/pngCodec';
+import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import { getDesktopBridge, isDesktopApp } from '../../../core/desktopBridge';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
@@ -71,6 +72,8 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   const [vanillaDims, setVanillaDims] = useState<{ width: number; height: number } | null>(null);
   const [mcmetaRaw, setMcmetaRaw] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
+  const [canvasDirty, setCanvasDirty] = useState(false);
+  const [externalDirty, setExternalDirty] = useState(false);
 
   // Pixelize modal state
   const [pixelizeState, setPixelizeState] = useState<{
@@ -112,6 +115,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     setImageData(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height));
     liveCanvasRef.current = canvas;
     setLiveCanvasSnapshot(canvas);
+    setExternalDirty(true);
     if (notice) pushToast(notice, 'info');
   }, [pushToast]);
 
@@ -141,6 +145,8 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     setLoading(true);
     setMissing(false);
     setPixelizeState(null);
+    setCanvasDirty(false);
+    setExternalDirty(false);
 
     void Promise.all([
       readAssetData(path),
@@ -395,6 +401,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
         setHasZeroAlphaRgb(hasZeroAlphaRgbPixels(resampled));
         liveCanvasRef.current = c;
         setLiveCanvasSnapshot(c);
+        setExternalDirty(true);
       }
     }
 
@@ -510,7 +517,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   }, [show3D, mode]);
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<boolean> => {
     // Use lossless straight-alpha PNG encoder when saving from Pixel Art mode
     let buf: ArrayBuffer;
     const straightImg = mode === 'pixel' ? pixelCanvasRef.current?.getCompositeImageData() : null;
@@ -521,11 +528,16 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     } else if (liveCanvasRef.current) {
       buf = await canvasToPngBuffer(liveCanvasRef.current);
     } else {
-      return;
+      return false;
     }
     await saveAssetEdit(path, buf, { markStatus: assetEntry?.status === 'completed' ? 'completed' : 'wip', mimeType: 'image/png' });
+    setCanvasDirty(false);
+    setExternalDirty(false);
     pushToast(`Saved ${path.split('/').pop()} (straight-alpha lossless PNG).`, 'success');
+    return true;
   };
+
+  useEditorDirtyGuard(path, !loading && !missing && (canvasDirty || externalDirty), handleSave);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -556,6 +568,8 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
       await saveAssetEdit(path, payload.data, { markStatus: 'completed', mimeType: 'image/png' });
       const c = await decodeImageBufferToCanvas(payload.data, 'image/png');
       applyRawCanvas(c, `Cloned & saved ${fileName} → ${path.split('/').pop()}.`);
+      setCanvasDirty(false);
+      setExternalDirty(false);
       return;
     }
     const c = await decodeImageBufferToCanvas(payload.data, payload.mimeType || 'image/png');
@@ -764,7 +778,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           )}
           <ToolButton size="xs" variant="primary" onClick={() => void handleSave()}>
             <PixelIcon name="save" size={16} />
-            Save Edit
+            {(canvasDirty || externalDirty) ? 'Save Edit *' : 'Save Edit'}
           </ToolButton>
         </div>
       </div>
@@ -801,6 +815,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             initialHasZeroAlphaRgb={hasZeroAlphaRgb}
             isEmissiveEyes={path.toLowerCase().includes('_eyes.png')}
             onCompositeChange={handleCompositeChange}
+            onDirtyChange={setCanvasDirty}
             onTelemetry={updateTelemetry}
             onRegisterUndoRedo={registerUndoRedo}
           />
@@ -819,6 +834,8 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
               setImageData(c.getContext('2d')!.getImageData(0, 0, c.width, c.height));
               liveCanvasRef.current = c;
               setLiveCanvasSnapshot(c);
+              setCanvasDirty(false);
+              setExternalDirty(false);
               pushToast('Applied color grading.', 'success');
             }}
           />

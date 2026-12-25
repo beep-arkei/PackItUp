@@ -64,6 +64,7 @@ async function cleanupPaintSession(sessionId: string): Promise<void> {
 const isDev = process.argv.includes('--dev') || process.env.PACKITUP_DEV === '1';
 
 let mainWindow: BrowserWindow | null = null;
+let allowWindowClose = false;
 
 function getDefaultMinecraftDir(): string {
   if (process.platform === 'win32') {
@@ -125,7 +126,14 @@ function createWindow(): void {
     void mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
+  mainWindow.on('close', (e) => {
+    if (allowWindowClose || !mainWindow || mainWindow.isDestroyed()) return;
+    e.preventDefault();
+    mainWindow.webContents.send('packitup:confirm-close');
+  });
+
   mainWindow.on('closed', () => {
+    allowWindowClose = false;
     mainWindow = null;
   });
 }
@@ -569,6 +577,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('packitup:updater-set-auto', async (_evt, enabled: boolean) => {
     return appUpdater?.setAutoUpdate(Boolean(enabled)) ?? null;
   });
+
+  ipcMain.handle('packitup:confirm-close-response', (_evt, shouldClose: boolean) => {
+    if (!shouldClose || !mainWindow || mainWindow.isDestroyed()) return;
+    allowWindowClose = true;
+    mainWindow.close();
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -607,6 +621,10 @@ if (!gotLock) {
     });
   });
 }
+
+app.on('before-quit', () => {
+  allowWindowClose = true;
+});
 
 app.on('will-quit', () => {
   appUpdater?.stopSchedule();

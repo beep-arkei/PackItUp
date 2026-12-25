@@ -65,6 +65,18 @@ export type ModalId =
   | 'live-reload-guide'
   | 'help-center';
 
+export interface ActiveEditorGuard {
+  path: string;
+  isDirty: boolean;
+  save: () => Promise<boolean>;
+}
+
+export interface PendingUnsavedPrompt {
+  filePath: string;
+  targetLabel: string;
+  isWindowClose: boolean;
+}
+
 export interface ToastMessage {
   id: string;
   text: string;
@@ -177,10 +189,15 @@ interface ProjectContextValue {
   progressStats: { total: number; completed: number; wip: number; ignored: number; vanilla: number; percent: number };
   refreshTextValidation: (path: string, raw: string) => void;
 
-  // Global undo/redo hook registered by active editor
+  // Global undo/redo & unsaved-changes guard registered by active editor
   registerUndoRedo: (handlers: { undo?: () => void; redo?: () => void }) => void;
   triggerUndo: () => void;
   triggerRedo: () => void;
+  registerActiveEditorGuard: (guard: ActiveEditorGuard | null) => void;
+  hasActiveEditorDirty: boolean;
+  pendingUnsavedPrompt: PendingUnsavedPrompt | null;
+  unsavedPromptSaving: boolean;
+  resolveUnsavedPrompt: (choice: 'save' | 'discard' | 'cancel') => Promise<void>;
 }
 
 const ProjectContext = createContext<ProjectContextValue | null>(null);
@@ -213,7 +230,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [editsMap, setEditsMap] = useState<Map<string, StoredBinary>>(new Map());
   const [textCache, setTextCache] = useState<Map<string, string>>(new Map());
 
-  const [activePath, setActivePath] = useState<string | null>(null);
+  const [activePath, setActivePathRaw] = useState<string | null>(null);
+  const activePathRef = useRef<string | null>(null);
+  activePathRef.current = activePath;
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [batchGradingActive, setBatchGradingActive] = useState(false);
 
@@ -242,6 +261,131 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const undoRedoRef = useRef<{ undo?: () => void; redo?: () => void }>({});
   const pendingDeletesRef = useRef<Set<string>>(new Set());
+  const activeEditorGuardRef = useRef<ActiveEditorGuard | null>(null);
+  const [hasActiveEditorDirty, setHasActiveEditorDirty] = useState(false);
+  const [pendingUnsavedPrompt, setPendingUnsavedPrompt] = useState<PendingUnsavedPrompt | null>(null);
+  const [unsavedPromptSaving, setUnsavedPromptSaving] = useState(false);
+  const pendingNavRef = useRef<{
+    guard: ActiveEditorGuard;
+    onProceed: () => void | Promise<void>;
+    onCancel?: () => void;
+  } | null>(null);
+
+  const registerActiveEditorGuard = useCallback((guard: ActiveEditorGuard | null) => {
+    activeEditorGuardRef.current = guard;
+    const dirty = Boolean(guard?.isDirty);
+    setHasActiveEditorDirty((prev) => (prev === dirty ? prev : dirty));
+  }, []);
+
+  const requestSafeNavigation = useCallback(
+    (
+      targetLabel: string,
+      onProceed: () => void | Promise<void>,
+      options?: { isWindowClose?: boolean; onCancel?: () => void }
+    ) => {
+      const guard = activeEditorGuardRef.current;
+      if (!guard || !guard.isDirty) {
+        void onProceed();
+        return;
+      }
+      pendingNavRef.current = {
+        guard,
+        onProceed,
+        onCancel: options?.onCancel,
+      };
+      setPendingUnsavedPrompt({
+        filePath: guard.path,
+        targetLabel,
+        isWindowClose: Boolean(options?.isWindowClose),
+      });
+    },
+    []
+  );
+
+  const resolveUnsavedPrompt = useCallback(
+    async (choice: 'save' | 'discard' | 'cancel') => {
+      const pending = pendingNavRef.current;
+      if (!pending) {
+        setPendingUnsavedPrompt(null);
+        return;
+      }
+
+      if (choice === 'cancel') {
+        pendingNavRef.current = null;
+        setPendingUnsavedPrompt(null);
+        pending.onCancel?.();
+        return;
+      }
+
+      if (choice === 'discard') {
+        pendingNavRef.current = null;
+        activeEditorGuardRef.current = null;
+        setHasActiveEditorDirty(false);
+        setPendingUnsavedPrompt(null);
+        await pending.onProceed();
+        return;
+      }
+
+      setUnsavedPromptSaving(true);
+      try {
+        const saved = await pending.guard.save();
+        if (!saved) {
+          setUnsavedPromptSaving(false);
+          return;
+        }
+        pendingNavRef.current = null;
+        activeEditorGuardRef.current = null;
+        setHasActiveEditorDirty(false);
+        setPendingUnsavedPrompt(null);
+        await pending.onProceed();
+      } finally {
+        setUnsavedPromptSaving(false);
+      }
+    },
+    []
+  );
+
+  const setActivePath = useCallback(
+    (nextPath: string | null) => {
+      if (nextPath === activePathRef.current) return;
+      requestSafeNavigation(nextPath ? 'switch files' : 'close this file', () => {
+        setActivePathRaw(nextPath);
+      });
+    },
+    [requestSafeNavigation]
+  );
+
+  // Warn browser tab close / reload when active editor has unsaved changes
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (activeEditorGuardRef.current?.isDirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  // Intercept Electron native window close when active editor has unsaved changes
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.onConfirmClose) return;
+    return bridge.onConfirmClose(() => {
+      if (!activeEditorGuardRef.current?.isDirty) {
+        void bridge.respondConfirmClose(true);
+        return;
+      }
+      requestSafeNavigation(
+        'exit PackItUp',
+        () => bridge.respondConfirmClose(true),
+        {
+          isWindowClose: true,
+          onCancel: () => void bridge.respondConfirmClose(false),
+        }
+      );
+    });
+  }, [requestSafeNavigation]);
 
   const pushToast = useCallback((text: string, kind: ToastMessage['kind'] = 'info') => {
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -303,14 +447,17 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const navigateToLanding = useCallback(() => {
     if (isDesktop) return;
-    setActiveProject(null);
-    setScreen('launcher');
-    setWebRoute('landing');
-    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-      window.history.pushState({}, '', '/');
-    }
-    window.scrollTo(0, 0);
-  }, [isDesktop]);
+    requestSafeNavigation('leave the workspace', () => {
+      setActiveProject(null);
+      setActivePathRaw(null);
+      setScreen('launcher');
+      setWebRoute('landing');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        window.history.pushState({}, '', '/');
+      }
+      window.scrollTo(0, 0);
+    });
+  }, [isDesktop, requestSafeNavigation]);
 
   // Auto-detect %APPDATA%\.minecraft and scan version JARs in Native Windows Mode
   useEffect(() => {
@@ -604,7 +751,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setJarIndex(indexRows);
     setEditsMap(editMap);
     setTextCache(newTextCache);
-    setActivePath(null);
+    setActivePathRaw(null);
     setSelectedPaths(new Set());
     setBatchGradingActive(false);
     setHasUnsavedChanges(false);
@@ -686,9 +833,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     async (projectId: string) => {
       const proj = projects.find((p) => p.id === projectId);
       if (!proj) return;
-      await loadWorkspaceForProject(proj);
+      requestSafeNavigation('open another project', () => loadWorkspaceForProject(proj));
     },
-    [projects, loadWorkspaceForProject]
+    [projects, loadWorkspaceForProject, requestSafeNavigation]
   );
 
   const removeProject = useCallback(
@@ -718,14 +865,16 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const closeToLauncher = useCallback(() => {
-    setActiveProject(null);
-    setActivePath(null);
-    setSelectedPaths(new Set());
-    setBatchGradingActive(false);
-    setHasUnsavedChanges(false);
-    setScreen('launcher');
-    void refreshLibrary();
-  }, [refreshLibrary]);
+    requestSafeNavigation('return to Home', () => {
+      setActiveProject(null);
+      setActivePathRaw(null);
+      setSelectedPaths(new Set());
+      setBatchGradingActive(false);
+      setHasUnsavedChanges(false);
+      setScreen('launcher');
+      void refreshLibrary();
+    });
+  }, [refreshLibrary, requestSafeNavigation]);
 
   // Build unified filtered asset list
   const { assets, allAssetsCount } = useMemo(() => {
@@ -1422,6 +1571,11 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         registerUndoRedo,
         triggerUndo,
         triggerRedo,
+        registerActiveEditorGuard,
+        hasActiveEditorDirty,
+        pendingUnsavedPrompt,
+        unsavedPromptSaving,
+        resolveUnsavedPrompt,
       }}
     >
       {children}

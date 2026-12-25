@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
+import { useEditorDirtyGuard } from '../../core/useEditorDirtyGuard';
 import { PrecisionSlider } from '../ui/PrecisionSlider';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
@@ -26,6 +27,7 @@ export const FontGlyphEditor: React.FC<{ path: string }> = ({ path }) => {
   const [chatSample, setChatSample] = useState('Hello Minecraft!');
   const [glyphUrl, setGlyphUrl] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
+  const savedSnapRef = useRef<{ raw: string; pretty: string }>({ raw: '{}', pretty: '{}' });
 
   const fontTextures = useMemo(
     () =>
@@ -44,8 +46,11 @@ export const FontGlyphEditor: React.FC<{ path: string }> = ({ path }) => {
       const text = new TextDecoder().decode(bin.data);
       setRawText(text);
       try {
-        setFontData(JSON.parse(text) as FontJson);
+        const parsed = JSON.parse(text) as FontJson;
+        savedSnapRef.current = { raw: text, pretty: JSON.stringify(parsed, null, 2) };
+        setFontData(parsed);
       } catch {
+        savedSnapRef.current = { raw: text, pretty: '{}' };
         setRawMode(true);
       }
     });
@@ -81,18 +86,23 @@ export const FontGlyphEditor: React.FC<{ path: string }> = ({ path }) => {
     }));
   };
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<boolean> => {
     const out = rawMode ? rawText : JSON.stringify(fontData, null, 2);
     try {
-      JSON.parse(out);
+      const parsed = JSON.parse(out) as FontJson;
+      savedSnapRef.current = { raw: out, pretty: JSON.stringify(parsed, null, 2) };
     } catch {
       pushToast('Invalid JSON syntax.', 'error');
-      return;
+      return false;
     }
     await saveAssetEdit(path, out, { mimeType: 'application/json' });
     setRawText(out);
     pushToast(`Saved ${path.split('/').pop()}.`, 'success');
+    return true;
   };
+
+  const isDirty = !missing && (rawMode ? rawText !== savedSnapRef.current.raw : JSON.stringify(fontData, null, 2) !== savedSnapRef.current.pretty);
+  useEditorDirtyGuard(path, isDirty, handleSave);
 
   if (missing) {
     return <EmptyState title="Font JSON not loaded" message={`Missing file: ${path}`} />;

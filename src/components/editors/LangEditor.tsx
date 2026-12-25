@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
+import { useEditorDirtyGuard } from '../../core/useEditorDirtyGuard';
 import { MC_COLOR_CODES, MC_FORMAT_CODES } from '../../core/minecraftText';
 import { MinecraftTextPreview } from '../ui/MinecraftTextPreview';
 import { ToolButton } from '../ui/ToolButton';
@@ -17,6 +18,7 @@ export const LangEditor: React.FC<{ path: string }> = ({ path }) => {
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [pageSize, setPageSize] = useState(120);
   const [missing, setMissing] = useState(false);
+  const savedJsonRef = useRef('');
 
   useEffect(() => {
     void Promise.all([readVanillaAssetData(path), readAssetData(path)]).then(([vBin, cBin]) => {
@@ -35,6 +37,7 @@ export const LangEditor: React.FC<{ path: string }> = ({ path }) => {
       }
       setVanillaMap(vObj);
       setCustomMap(cObj);
+      savedJsonRef.current = JSON.stringify(cObj, null, 2);
       const first = Object.keys(cObj)[0] ?? Object.keys(vObj)[0] ?? null;
       setSelectedKey(first);
     });
@@ -62,7 +65,9 @@ export const LangEditor: React.FC<{ path: string }> = ({ path }) => {
       const parsed = JSON.parse(text) as Record<string, string>;
       setCustomMap(parsed);
       if (payload.action === 'save-now') {
-        await saveAssetEdit(path, JSON.stringify(parsed, null, 2), { markStatus: 'completed', mimeType: 'application/json' });
+        const out = JSON.stringify(parsed, null, 2);
+        await saveAssetEdit(path, out, { markStatus: 'completed', mimeType: 'application/json' });
+        savedJsonRef.current = out;
       }
       pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
     } catch {
@@ -70,10 +75,15 @@ export const LangEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   };
 
-  const handleSave = async () => {
-    await saveAssetEdit(path, JSON.stringify(customMap, null, 2), { mimeType: 'application/json' });
+  const handleSave = async (): Promise<boolean> => {
+    const out = JSON.stringify(customMap, null, 2);
+    await saveAssetEdit(path, out, { mimeType: 'application/json' });
+    savedJsonRef.current = out;
     pushToast(`Saved ${path.split('/').pop()}.`, 'success');
+    return true;
   };
+
+  useEditorDirtyGuard(path, !missing && JSON.stringify(customMap, null, 2) !== savedJsonRef.current, handleSave);
 
   const appendCode = (code: string) => {
     if (!selectedKey) return;

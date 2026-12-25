@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
+import { useEditorDirtyGuard } from '../../core/useEditorDirtyGuard';
 import type { AssetStatus } from '../../core/types';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
@@ -23,6 +24,7 @@ export const GenericJsonTextEditor: React.FC<{ path: string }> = ({ path }) => {
   const [showCompare, setShowCompare] = useState(false);
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [missing, setMissing] = useState(false);
+  const savedTextRef = useRef('');
 
   const isJson = path.toLowerCase().endsWith('.json') || path.toLowerCase().endsWith('.mcmeta');
   const assetEntry = assets.find((a) => a.path === path);
@@ -39,7 +41,9 @@ export const GenericJsonTextEditor: React.FC<{ path: string }> = ({ path }) => {
         return;
       }
       const decoder = new TextDecoder();
-      setText(decoder.decode(bin.data));
+      const loaded = decoder.decode(bin.data);
+      savedTextRef.current = loaded;
+      setText(loaded);
       setVanillaText(vanBin ? decoder.decode(vanBin.data) : null);
     });
     return () => {
@@ -74,22 +78,27 @@ export const GenericJsonTextEditor: React.FC<{ path: string }> = ({ path }) => {
         markStatus: 'completed',
         mimeType: isJson ? 'application/json' : 'text/plain',
       });
+      savedTextRef.current = nextText;
       refreshTextValidation(path, nextText);
     }
     pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
   };
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<boolean> => {
     if (isJson && jsonError) {
       pushToast(`Invalid JSON: ${jsonError}`, 'error');
-      return;
+      return false;
     }
     await saveAssetEdit(path, text, {
       mimeType: isJson ? 'application/json' : 'text/plain',
     });
+    savedTextRef.current = text;
     refreshTextValidation(path, text);
     pushToast(`Saved ${path.split('/').pop()}.`, 'success');
+    return true;
   };
+
+  useEditorDirtyGuard(path, !missing && text !== savedTextRef.current, handleSave);
 
   if (missing) {
     return (

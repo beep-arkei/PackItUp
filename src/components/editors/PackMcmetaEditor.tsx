@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
+import { useEditorDirtyGuard } from '../../core/useEditorDirtyGuard';
 import { KNOWN_PACK_FORMATS, buildPackMcmeta } from '../../core/minecraftVersions';
 import { MC_COLOR_CODES, MC_FORMAT_CODES } from '../../core/minecraftText';
 import { MinecraftTextPreview } from '../ui/MinecraftTextPreview';
@@ -37,7 +38,7 @@ export const PackMcmetaEditor: React.FC = () => {
     maxFormat: packFormat >= 65 ? [packFormat, 0] : undefined,
   });
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<boolean> => {
     await updateActiveProject({
       description,
       packFormat,
@@ -46,7 +47,13 @@ export const PackMcmetaEditor: React.FC = () => {
     });
     await saveAssetEdit('pack.mcmeta', jsonPreview, { markStatus: 'completed', mimeType: 'application/json' });
     pushToast('Saved pack.mcmeta.', 'success');
+    return true;
   };
+
+  const isDirty = Boolean(
+    activeProject && (description !== activeProject.description || packFormat !== activeProject.packFormat)
+  );
+  useEditorDirtyGuard('pack.mcmeta', isDirty, handleSave);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]">

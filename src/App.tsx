@@ -13,6 +13,7 @@ import { WindowsDownloadModal } from './components/modals/WindowsDownloadModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { LiveReloadGuideModal } from './components/modals/LiveReloadGuideModal';
 import { HelpCenterModal } from './components/modals/HelpCenterModal';
+import { UnsavedChangesModal } from './components/modals/UnsavedChangesModal';
 import { PixelIcon } from './components/ui/PixelIcon';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { RestartUpdateModal } from './components/ui/UpdateControls';
@@ -44,6 +45,7 @@ const AppContent: React.FC = () => {
       {activeModal === 'help-center' && <HelpCenterModal />}
       {!isDesktop && activeModal === 'windows-download' && <WindowsDownloadModal />}
       {isDesktop && <RestartUpdateModal />}
+      <UnsavedChangesModal />
 
       {/* Toast Notifications */}
       {toasts.length > 0 && (

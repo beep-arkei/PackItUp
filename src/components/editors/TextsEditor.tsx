@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
+import { useEditorDirtyGuard } from '../../core/useEditorDirtyGuard';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
@@ -12,6 +13,7 @@ export const TextsEditor: React.FC<{ path: string }> = ({ path }) => {
   const [newLine, setNewLine] = useState('');
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [missing, setMissing] = useState(false);
+  const savedTextRef = useRef('');
 
   const isSplashes = path.toLowerCase().endsWith('splashes.txt');
 
@@ -23,6 +25,7 @@ export const TextsEditor: React.FC<{ path: string }> = ({ path }) => {
       }
       const text = new TextDecoder().decode(bin.data);
       const split = text.split(/\r?\n/);
+      savedTextRef.current = split.join('\n');
       setLines(split);
       setSelectedIdx(0);
     });
@@ -34,14 +37,20 @@ export const TextsEditor: React.FC<{ path: string }> = ({ path }) => {
     setSelectedIdx(0);
     if (payload.action === 'save-now') {
       await saveAssetEdit(path, text, { markStatus: 'completed', mimeType: 'text/plain' });
+      savedTextRef.current = text.split(/\r?\n/).join('\n');
     }
     pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
   };
 
-  const handleSave = async () => {
-    await saveAssetEdit(path, lines.join('\n'), { mimeType: 'text/plain' });
+  const handleSave = async (): Promise<boolean> => {
+    const out = lines.join('\n');
+    await saveAssetEdit(path, out, { mimeType: 'text/plain' });
+    savedTextRef.current = out;
     pushToast(`Saved ${path.split('/').pop()}.`, 'success');
+    return true;
   };
+
+  useEditorDirtyGuard(path, !missing && lines.join('\n') !== savedTextRef.current, handleSave);
 
   if (missing) {
     return <EmptyState title="Text file not loaded" message={`Missing file: ${path}`} />;

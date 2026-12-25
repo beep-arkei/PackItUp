@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../../state/ProjectContext';
+import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import type { AssetStatus } from '../../../core/types';
 import { renderMultiTrackAndEncodeOgg } from './oggEncoder';
 import { createDefaultFxRack } from './studioTypes';
@@ -45,6 +46,7 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
   const [uploadingCustom, setUploadingCustom] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const customOggInputRef = useRef<HTMLInputElement>(null);
+  const savedSnapRef = useRef<{ raw: string; pretty: string }>({ raw: '{}', pretty: '{}' });
 
   const assetEntry = assets.find((a) => a.path === path);
   const currentStatus: AssetStatus = assetEntry?.status ?? 'vanilla';
@@ -74,10 +76,12 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
       setRawText(text);
       try {
         const parsed = JSON.parse(text) as Record<string, SoundEventDef>;
+        savedSnapRef.current = { raw: text, pretty: JSON.stringify(parsed, null, 2) };
         setRegistry(parsed);
         const first = Object.keys(parsed).sort()[0] ?? null;
         setSelectedEvent(first);
       } catch {
+        savedSnapRef.current = { raw: text, pretty: '{}' };
         setRawMode(true);
       }
     });
@@ -94,19 +98,24 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
       .sort();
   }, [registry, search]);
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<boolean> => {
     const out = rawMode ? rawText : JSON.stringify(registry, null, 2);
     try {
-      JSON.parse(out);
+      const parsed = JSON.parse(out) as Record<string, SoundEventDef>;
+      savedSnapRef.current = { raw: out, pretty: JSON.stringify(parsed, null, 2) };
     } catch {
       pushToast('Invalid JSON syntax — fix errors before saving.', 'error');
-      return;
+      return false;
     }
     await saveAssetEdit(path, out, { mimeType: 'application/json' });
     refreshTextValidation(path, out);
     setRawText(out);
     pushToast('Saved sounds.json.', 'success');
+    return true;
   };
+
+  const isDirty = !missing && (rawMode ? rawText !== savedSnapRef.current.raw : JSON.stringify(registry, null, 2) !== savedSnapRef.current.pretty);
+  useEditorDirtyGuard(path, isDirty, handleSave);
 
   const previewSound = async (soundId: string) => {
     const fullPath = `assets/minecraft/sounds/${soundId.replace(/^minecraft:/, '')}.ogg`;

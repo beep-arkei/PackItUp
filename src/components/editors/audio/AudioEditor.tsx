@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../../state/ProjectContext';
+import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import type { AssetStatus } from '../../../core/types';
 import { renderMultiTrackAndEncodeOgg } from './oggEncoder';
 import { buildFxChain, reverseAudioBuffer } from './fxEngine';
@@ -242,6 +243,7 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
 
   const [undoStack, setUndoStack] = useState<StudioHistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<StudioHistorySnapshot[]>([]);
+  const [isDirty, setIsDirty] = useState(false);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const activeNodesRef = useRef<AudioBufferSourceNode[]>([]);
@@ -288,6 +290,7 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
       { tracks: cloneTracks(tracks), fxRack: JSON.parse(JSON.stringify(fxRack)) as FxModuleState[] },
     ]);
     setRedoStack([]);
+    setIsDirty(true);
   }, [tracks, fxRack]);
 
   const timelineDuration = useMemo(() => {
@@ -357,6 +360,7 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
     let cancelled = false;
     setLoading(true);
     setMissing(false);
+    setIsDirty(false);
     stopPlayback();
     setFxRack(createDefaultFxRack());
     setChannelMode('auto');
@@ -769,6 +773,7 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
       const ctx = getAudioCtx();
       const decoded = await ctx.decodeAudioData(payload.data.slice(0));
       initSingleTrack(fileName, decoded);
+      setIsDirty(false);
       pushToast(`Cloned & saved ${fileName} → ${path.split('/').pop()}.`, 'success');
       return;
     }
@@ -909,8 +914,8 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   };
 
-  const handleRenderAndSave = async () => {
-    if (tracks.every((t) => t.clips.length === 0)) return;
+  const handleRenderAndSave = async (): Promise<boolean> => {
+    if (tracks.every((t) => t.clips.length === 0)) return false;
     setRendering(true);
     stopPlayback();
     try {
@@ -925,16 +930,21 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
         markStatus: assetEntry?.status === 'completed' ? 'completed' : 'wip',
         mimeType: 'audio/ogg',
       });
+      setIsDirty(false);
       pushToast(
         `Saved ${path.split('/').pop()} (${(oggBuffer.byteLength / 1024).toFixed(1)} KB Vorbis · ${effectiveChannels === 1 ? 'Mono' : 'Stereo'}).`,
         'success'
       );
+      return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Ogg Vorbis encoding failed', 'error');
+      return false;
     } finally {
       setRendering(false);
     }
   };
+
+  useEditorDirtyGuard(path, !loading && !missing && isDirty, handleRenderAndSave);
 
   if (loading) {
     return (
@@ -1111,7 +1121,7 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
           )}
           <ToolButton size="xs" variant="primary" disabled={rendering} onClick={() => void handleRenderAndSave()}>
             <PixelIcon name="save" size={16} />
-            {rendering ? 'Encoding...' : 'Save .ogg'}
+            {rendering ? 'Encoding...' : isDirty ? 'Save .ogg *' : 'Save .ogg'}
           </ToolButton>
         </div>
       </div>
@@ -1504,8 +1514,14 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
         {showFxRack && (
           <FxRackPanel
             modules={fxRack}
-            onChange={setFxRack}
-            onReset={() => setFxRack(createDefaultFxRack())}
+            onChange={(next) => {
+              setFxRack(next);
+              setIsDirty(true);
+            }}
+            onReset={() => {
+              setFxRack(createDefaultFxRack());
+              setIsDirty(true);
+            }}
           />
         )}
       </div>

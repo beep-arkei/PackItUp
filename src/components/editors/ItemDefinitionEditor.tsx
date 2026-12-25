@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useProject } from '../../state/ProjectContext';
+import { useEditorDirtyGuard } from '../../core/useEditorDirtyGuard';
 import type { AssetStatus } from '../../core/types';
 import {
   assetPathToModelRef,
@@ -110,6 +111,7 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
   const orbitRef = useRef<THREE.Group | null>(null);
   const rotRef = useRef({ x: 0.42, y: 0.72 });
   const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const savedSnapRef = useRef<{ raw: string; pretty: string }>({ raw: '{}', pretty: '{}' });
 
   const assetEntry = assets.find((a) => a.path === path);
   const currentStatus: AssetStatus = assetEntry?.status ?? 'vanilla';
@@ -149,8 +151,11 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
       const text = new TextDecoder().decode(bin.data);
       setRawText(text);
       try {
-        setData(JSON.parse(text) as ItemDefinitionJson);
+        const parsed = JSON.parse(text) as ItemDefinitionJson;
+        savedSnapRef.current = { raw: text, pretty: JSON.stringify(parsed, null, 2) };
+        setData(parsed);
       } catch {
+        savedSnapRef.current = { raw: text, pretty: '{}' };
         setRawMode(true);
       }
     });
@@ -264,6 +269,12 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
     if (payload.action === 'save-now') {
       await saveAssetEdit(path, text, { markStatus: 'completed', mimeType: 'application/json' });
       refreshTextValidation(path, text);
+      try {
+        const parsed = JSON.parse(text) as ItemDefinitionJson;
+        savedSnapRef.current = { raw: text, pretty: JSON.stringify(parsed, null, 2) };
+      } catch {
+        savedSnapRef.current = { raw: text, pretty: text };
+      }
     }
     setRawText(text);
     try {
@@ -274,19 +285,24 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
     pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
   };
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<boolean> => {
     const out = rawMode ? rawText : JSON.stringify(data, null, 2);
     try {
-      JSON.parse(out);
+      const parsed = JSON.parse(out) as ItemDefinitionJson;
+      savedSnapRef.current = { raw: out, pretty: JSON.stringify(parsed, null, 2) };
     } catch {
       pushToast('Invalid JSON syntax.', 'error');
-      return;
+      return false;
     }
     await saveAssetEdit(path, out, { mimeType: 'application/json' });
     refreshTextValidation(path, out);
     setRawText(out);
     pushToast(`Saved ${path.split('/').pop()}.`, 'success');
+    return true;
   };
+
+  const isDirty = !missing && (rawMode ? rawText !== savedSnapRef.current.raw : JSON.stringify(data, null, 2) !== savedSnapRef.current.pretty);
+  useEditorDirtyGuard(path, isDirty, handleSave);
 
   const handleFormatJson = () => {
     try {

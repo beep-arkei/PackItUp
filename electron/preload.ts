@@ -38,6 +38,17 @@ const bridge: PackItUpDesktopBridge = {
       ipcRenderer.removeListener('packitup:paint-updated', listener);
     };
   },
+  onConfirmClose: (cb: () => void) => {
+    const listener = () => {
+      cb();
+    };
+    ipcRenderer.on('packitup:confirm-close', listener);
+    return () => {
+      ipcRenderer.removeListener('packitup:confirm-close', listener);
+    };
+  },
+  respondConfirmClose: (shouldClose: boolean) =>
+    ipcRenderer.invoke('packitup:confirm-close-response', shouldClose),
   resolveAssetIndex: (minecraftDir: string, versionName?: string, explicitIndexId?: string) =>
     ipcRenderer.invoke('packitup:resolve-asset-index', minecraftDir, versionName, explicitIndexId),
   readAssetObject: (minecraftDir: string, hash: string) =>
