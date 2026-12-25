@@ -4,6 +4,7 @@ import type {
   NativeExportOptions,
   PackItUpDesktopBridge,
   PaintUpdatedPayload,
+  UpdaterStatus,
 } from './types';
 
 const bridge: PackItUpDesktopBridge = {
@@ -41,6 +42,22 @@ const bridge: PackItUpDesktopBridge = {
     ipcRenderer.invoke('packitup:resolve-asset-index', minecraftDir, versionName, explicitIndexId),
   readAssetObject: (minecraftDir: string, hash: string) =>
     ipcRenderer.invoke('packitup:read-asset-object', minecraftDir, hash),
+  updater: {
+    getStatus: () => ipcRenderer.invoke('packitup:updater-status'),
+    checkForUpdates: () => ipcRenderer.invoke('packitup:updater-check'),
+    downloadUpdate: () => ipcRenderer.invoke('packitup:updater-download'),
+    restartAndApply: () => ipcRenderer.invoke('packitup:updater-restart'),
+    setAutoUpdate: (enabled: boolean) => ipcRenderer.invoke('packitup:updater-set-auto', enabled),
+    onStatusChange: (cb: (status: UpdaterStatus) => void) => {
+      const listener = (_event: IpcRendererEvent, status: UpdaterStatus) => {
+        cb(status);
+      };
+      ipcRenderer.on('packitup:updater-changed', listener);
+      return () => {
+        ipcRenderer.removeListener('packitup:updater-changed', listener);
+      };
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld('packitupDesktop', bridge);

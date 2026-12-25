@@ -6,6 +6,10 @@
   "author": "bepsteak",
   "main": "dist-electron/main.cjs",
   "description": "Desktop-style web studio for creating, editing, and managing Minecraft: Java Edition resource packs.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/beep-arkei/PackItUp.git"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -17,6 +21,7 @@
     "desktop:build": "node scripts/build-desktop-web.mjs && npm run electron:compile && electron-builder --win --publish never"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "jszip": "^3.10.1",
     "koffi": "^2.10.2",
     "pixelarticons": "^1.8.1",
@@ -73,13 +78,21 @@
         }
       ]
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "beep-arkei",
+        "repo": "PackItUp",
+        "releaseType": "release"
+      }
+    ],
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "PackItUp-Setup.exe"
+      "artifactName": "PackItUp-Setup-${version}.exe"
     },
     "portable": {
-      "artifactName": "PackItUp-Portable.exe"
+      "artifactName": "PackItUp-Portable-${version}.exe"
     }
   }
 }

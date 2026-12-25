@@ -15,6 +15,7 @@ import { LiveReloadGuideModal } from './components/modals/LiveReloadGuideModal';
 import { HelpCenterModal } from './components/modals/HelpCenterModal';
 import { PixelIcon } from './components/ui/PixelIcon';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { RestartUpdateModal } from './components/ui/UpdateControls';
 
 const AppContent: React.FC = () => {
   const { screen, webRoute, activeModal, isDesktop, toasts, dismissToast } = useProject();
@@ -42,6 +43,7 @@ const AppContent: React.FC = () => {
       {activeModal === 'live-reload-guide' && <LiveReloadGuideModal />}
       {activeModal === 'help-center' && <HelpCenterModal />}
       {!isDesktop && activeModal === 'windows-download' && <WindowsDownloadModal />}
+      {isDesktop && <RestartUpdateModal />}
 
       {/* Toast Notifications */}
       {toasts.length > 0 && (

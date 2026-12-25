@@ -11,7 +11,7 @@ await Promise.all([
     platform: 'node',
     format: 'cjs',
     target: 'node20',
-    external: ['electron', 'koffi'],
+    external: ['electron', 'koffi', 'electron-updater'],
     sourcemap: false,
   }),
   build({

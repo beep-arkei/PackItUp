@@ -9,7 +9,11 @@ export type {
   NativeSoundIndexResult,
   OpenInPaintResult,
   PackItUpDesktopBridge,
+  PackItUpUpdaterBridge,
   PaintUpdatedPayload,
+  UpdaterBuildType,
+  UpdaterPhase,
+  UpdaterStatus,
 } from '../../electron/types';
 
 declare global {

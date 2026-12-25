@@ -16,6 +16,9 @@ import type {
   OpenInPaintResult,
 } from './types';
 import { reloadMinecraftWindow } from './minecraftReload';
+import { PackItUpUpdater } from './updater';
+
+let appUpdater: PackItUpUpdater | null = null;
 
 interface PaintWatchSession {
   dir: string;
@@ -546,6 +549,26 @@ function registerIpcHandlers(): void {
       }
     }
   );
+
+  ipcMain.handle('packitup:updater-status', () => {
+    return appUpdater?.getStatus() ?? null;
+  });
+
+  ipcMain.handle('packitup:updater-check', async () => {
+    return appUpdater?.checkForUpdates(true) ?? null;
+  });
+
+  ipcMain.handle('packitup:updater-download', async () => {
+    await appUpdater?.downloadUpdate();
+  });
+
+  ipcMain.handle('packitup:updater-restart', async () => {
+    await appUpdater?.restartAndApply();
+  });
+
+  ipcMain.handle('packitup:updater-set-auto', async (_evt, enabled: boolean) => {
+    return appUpdater?.setAutoUpdate(Boolean(enabled)) ?? null;
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -572,6 +595,13 @@ if (!gotLock) {
     registerIpcHandlers();
     createWindow();
 
+    appUpdater = new PackItUpUpdater((status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('packitup:updater-changed', status);
+      }
+    });
+    appUpdater.startSchedule();
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
@@ -579,6 +609,7 @@ if (!gotLock) {
 }
 
 app.on('will-quit', () => {
+  appUpdater?.stopSchedule();
   for (const id of Array.from(paintSessions.keys())) {
     const s = paintSessions.get(id);
     if (!s) continue;

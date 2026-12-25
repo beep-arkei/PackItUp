@@ -66,6 +66,40 @@ export interface NativeSoundIndexResult {
   entries: NativeSoundIndexEntry[];
 }
 
+export type UpdaterPhase =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'up-to-date'
+  | 'error';
+
+export type UpdaterBuildType = 'installer' | 'portable';
+
+export interface UpdaterStatus {
+  state: UpdaterPhase;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseNotes: string | null;
+  percent: number;
+  bytesPerSecond: number;
+  buildType: UpdaterBuildType;
+  autoUpdateEnabled: boolean;
+  lastCheckedAt: number | null;
+  errorMessage: string | null;
+  isManualCheck: boolean;
+}
+
+export interface PackItUpUpdaterBridge {
+  getStatus: () => Promise<UpdaterStatus>;
+  checkForUpdates: () => Promise<UpdaterStatus>;
+  downloadUpdate: () => Promise<void>;
+  restartAndApply: () => Promise<void>;
+  setAutoUpdate: (enabled: boolean) => Promise<UpdaterStatus>;
+  onStatusChange: (cb: (status: UpdaterStatus) => void) => () => void;
+}
+
 export interface PackItUpDesktopBridge {
   getEnvironment: () => Promise<NativeEnvironmentInfo>;
   browseMinecraftDir: () => Promise<string | null>;
@@ -88,4 +122,5 @@ export interface PackItUpDesktopBridge {
     explicitIndexId?: string
   ) => Promise<NativeSoundIndexResult | null>;
   readAssetObject: (minecraftDir: string, hash: string) => Promise<Uint8Array | null>;
+  updater: PackItUpUpdaterBridge;
 }

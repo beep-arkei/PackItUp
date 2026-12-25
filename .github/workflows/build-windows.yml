@@ -40,7 +40,21 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-      - name: Build web and Windows desktop executables
+      - name: Build and publish versioned GitHub Release (tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        shell: pwsh
+        run: |
+          node scripts/build-desktop-web.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run electron:compile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron-builder --win --publish always
+
+      - name: Build Windows desktop executables (main / manual)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run desktop:build
@@ -50,18 +64,10 @@ jobs:
         with:
           name: PackItUp-Windows
           path: |
-            release/PackItUp-Setup.exe
-            release/PackItUp-Portable.exe
-
-      - name: Publish Versioned GitHub Release (tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          make_latest: 'true'
-          files: |
-            release/PackItUp-Setup.exe
-            release/PackItUp-Portable.exe
+            release/latest.yml
+            release/PackItUp-Setup-*.exe
+            release/PackItUp-Setup-*.exe.blockmap
+            release/PackItUp-Portable-*.exe
 
       - name: Update Rolling Latest GitHub Release (main)
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -72,7 +78,7 @@ jobs:
           git tag -f latest HEAD
           git push origin -f refs/tags/latest
 
-      - name: Attach Executables to Latest Release
+      - name: Attach Executables and Metadata to Latest Release
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
@@ -81,5 +87,7 @@ jobs:
           body: Automatically rebuilt from the latest commit on `main` (${{ github.sha }}).
           make_latest: 'true'
           files: |
-            release/PackItUp-Setup.exe
-            release/PackItUp-Portable.exe
+            release/latest.yml
+            release/PackItUp-Setup-*.exe
+            release/PackItUp-Setup-*.exe.blockmap
+            release/PackItUp-Portable-*.exe

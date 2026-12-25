@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
 import type { NavViewMode } from '../../core/types';
 import { loadResourcePackZip } from '../../core/jarLoader';
+import { UpdateTopBarPill } from '../ui/UpdateControls';
 
 interface MenuItem {
   label?: string;
@@ -279,9 +280,11 @@ export const TopMenuBar: React.FC = () => {
         ))}
       </div>
 
-      {/* Right Push to Game Split Button + Progress */}
-      {activeProject && (
-        <div className="app-no-drag flex items-center gap-2 pr-1">
+      {/* Right Push to Game Split Button + Progress + Desktop Updater Pill */}
+      <div className="app-no-drag flex items-center gap-2 pr-1">
+        <UpdateTopBarPill />
+        {activeProject && (
+          <>
           {/* Push to Game Split Button + ? Infographic Trigger */}
           <div className="relative flex items-center">
             <button
@@ -430,8 +433,9 @@ export const TopMenuBar: React.FC = () => {
               {progressStats.percent}%
             </span>
           </div>
-        </div>
-      )}
+          </>
+        )}
+      </div>
     </div>
   );
 };

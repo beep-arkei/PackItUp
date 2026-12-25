@@ -4,6 +4,7 @@ import { loadResourcePackZip } from '../../core/jarLoader';
 import { BrandEmblem } from '../ui/BrandEmblem';
 import { PixelIcon } from '../ui/PixelIcon';
 import { ToolButton } from '../ui/ToolButton';
+import { UpdateTopBarPill } from '../ui/UpdateControls';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -92,8 +93,9 @@ export const DesktopHomeHub: React.FC = () => {
           </span>
         </div>
 
-        {/* Live .minecraft Connection Pill */}
+        {/* Live .minecraft Connection Pill + Desktop Updater Pill */}
         <div className="app-no-drag flex items-center gap-1.5 min-w-0">
+          <UpdateTopBarPill />
           <div
             className="h-5 px-2 flex items-center gap-1.5 bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px] font-mono-tech text-[10px] max-w-[360px]"
             title={nativeMinecraftPath ?? 'Not connected'}

@@ -44,7 +44,7 @@ import {
   type SoundIndexEntry,
   type SoundIndexSummary,
 } from '../core/assetIndexLoader';
-import { getDesktopBridge, type NativeJarEntry } from '../core/desktopBridge';
+import { getDesktopBridge, type NativeJarEntry, type UpdaterStatus } from '../core/desktopBridge';
 import { loadJarFile, base64ToArrayBuffer, mimeFromPath, readPngDimensions, type LoadProgress, type LoadedPackData } from '../core/jarLoader';
 import { buildPackMcmeta } from '../core/minecraftVersions';
 import { computeDeltaSyncPlan, loadPushSnapshot, savePushSnapshot } from '../core/deltaSync';
@@ -88,6 +88,17 @@ interface ProjectContextValue {
   importNativeJar: (jar: NativeJarEntry) => Promise<JarRecord | null>;
   openPackItUpNative: () => Promise<void>;
   openResourcePacksInExplorer: () => Promise<void>;
+
+  // Desktop Auto-Updater (strictly null in browser mode)
+  updaterStatus: UpdaterStatus | null;
+  showRestartPrompt: boolean;
+  dismissRestartPrompt: () => void;
+  openRestartPrompt: () => void;
+  checkForUpdates: () => Promise<void>;
+  downloadUpdate: () => Promise<void>;
+  restartToApplyUpdate: () => Promise<void>;
+  setAutoUpdateEnabled: (enabled: boolean) => Promise<void>;
+  hasUnsavedChanges: boolean;
 
   // Cached JARs & projects
   jars: JarRecord[];
@@ -224,6 +235,10 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [pushingToGame, setPushingToGame] = useState(false);
   const [lastPushSummary, setLastPushSummary] = useState<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus | null>(null);
+  const [showRestartPrompt, setShowRestartPrompt] = useState(false);
+  const prevUpdaterStateRef = useRef<string | null>(null);
 
   const undoRedoRef = useRef<{ undo?: () => void; redo?: () => void }>({});
 
@@ -315,6 +330,60 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       cancelled = true;
     };
   }, []);
+
+  // Subscribe to Electron dual-target auto-updater events (desktop-only)
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.updater) return;
+    let cancelled = false;
+
+    const handleStatus = (status: UpdaterStatus) => {
+      if (cancelled) return;
+      const prevState = prevUpdaterStateRef.current;
+      prevUpdaterStateRef.current = status.state;
+      setUpdaterStatus(status);
+      // Surface non-intrusive restart confirmation once when download completes (never auto-restart)
+      if (status.state === 'downloaded' && prevState !== 'downloaded') {
+        setShowRestartPrompt(true);
+      }
+    };
+
+    void bridge.updater.getStatus().then(handleStatus);
+    const unsub = bridge.updater.onStatusChange(handleStatus);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, []);
+
+  const checkForUpdates = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.updater) return;
+    const status = await bridge.updater.checkForUpdates();
+    setUpdaterStatus(status);
+  }, []);
+
+  const downloadUpdate = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.updater) return;
+    await bridge.updater.downloadUpdate();
+  }, []);
+
+  const restartToApplyUpdate = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.updater) return;
+    await bridge.updater.restartAndApply();
+  }, []);
+
+  const setAutoUpdateEnabled = useCallback(async (enabled: boolean) => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.updater) return;
+    const status = await bridge.updater.setAutoUpdate(enabled);
+    setUpdaterStatus(status);
+  }, []);
+
+  const dismissRestartPrompt = useCallback(() => setShowRestartPrompt(false), []);
+  const openRestartPrompt = useCallback(() => setShowRestartPrompt(true), []);
 
   const refreshLibrary = useCallback(async () => {
     try {
@@ -537,6 +606,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setActivePath(null);
     setSelectedPaths(new Set());
     setBatchGradingActive(false);
+    setHasUnsavedChanges(false);
     setScreen('workspace');
 
     // Auto-resolve Minecraft asset index for lazy-loaded .ogg sounds & sounds.json
@@ -651,6 +721,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setActivePath(null);
     setSelectedPaths(new Set());
     setBatchGradingActive(false);
+    setHasUnsavedChanges(false);
     setScreen('launcher');
     void refreshLibrary();
   }, [refreshLibrary]);
@@ -887,6 +958,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         customPaths,
         statuses: { ...activeProject.statuses, [path]: nextStatus },
       });
+      setHasUnsavedChanges(true);
     },
     [activeProject, updateActiveProject, refreshTextValidation]
   );
@@ -900,6 +972,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         else nextStatuses[p] = status;
       }
       await updateActiveProject({ statuses: nextStatuses });
+      setHasUnsavedChanges(true);
     },
     [activeProject, updateActiveProject]
   );
@@ -927,6 +1000,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
 
       await updateActiveProject({ statuses: nextStatuses, customPaths: nextCustom });
+      setHasUnsavedChanges(true);
       pushToast(`Reset ${paths.length} asset${paths.length === 1 ? '' : 's'} to Vanilla.`, 'info');
     },
     [activeProject, updateActiveProject, pushToast]
@@ -1014,6 +1088,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const savedTo = await savePackItUpDelta(activeProject, editsMap);
       if (savedTo) {
+        setHasUnsavedChanges(false);
         pushToast(`Saved ${savedTo} (${editsMap.size} delta files).`, 'success');
       }
     } catch (err) {
@@ -1260,6 +1335,15 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         importNativeJar,
         openPackItUpNative,
         openResourcePacksInExplorer,
+        updaterStatus,
+        showRestartPrompt,
+        dismissRestartPrompt,
+        openRestartPrompt,
+        checkForUpdates,
+        downloadUpdate,
+        restartToApplyUpdate,
+        setAutoUpdateEnabled,
+        hasUnsavedChanges,
         jars,
         projects,
         refreshLibrary,
