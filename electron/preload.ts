@@ -1,5 +1,10 @@
-import { contextBridge, ipcRenderer } from 'electron';
-import type { NativeDeltaSyncOptions, NativeExportOptions, PackItUpDesktopBridge } from './types';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type {
+  NativeDeltaSyncOptions,
+  NativeExportOptions,
+  PackItUpDesktopBridge,
+  PaintUpdatedPayload,
+} from './types';
 
 const bridge: PackItUpDesktopBridge = {
   getEnvironment: () => ipcRenderer.invoke('packitup:get-env'),
@@ -19,6 +24,19 @@ const bridge: PackItUpDesktopBridge = {
     ipcRenderer.invoke('packitup:open-resourcepacks', minecraftDir),
   setTitleBarTheme: (bgHex: string, symbolHex: string) =>
     ipcRenderer.invoke('packitup:set-titlebar-theme', bgHex, symbolHex),
+  openInPaint: (suggestedName: string, pngBytes: Uint8Array) =>
+    ipcRenderer.invoke('packitup:open-in-paint', suggestedName, pngBytes),
+  stopPaintWatch: (sessionId: string) =>
+    ipcRenderer.invoke('packitup:stop-paint-watch', sessionId),
+  onPaintFileUpdated: (cb: (payload: PaintUpdatedPayload) => void) => {
+    const listener = (_event: IpcRendererEvent, payload: PaintUpdatedPayload) => {
+      cb(payload);
+    };
+    ipcRenderer.on('packitup:paint-updated', listener);
+    return () => {
+      ipcRenderer.removeListener('packitup:paint-updated', listener);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('packitupDesktop', bridge);

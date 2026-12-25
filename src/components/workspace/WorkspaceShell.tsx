@@ -9,6 +9,8 @@ import { AudioEditor } from '../editors/audio/AudioEditor';
 import { SoundsJsonEditor } from '../editors/audio/SoundsJsonEditor';
 import { Model3DEditor } from '../editors/Model3DEditor';
 import { BlockstateEditor } from '../editors/BlockstateEditor';
+import { ItemDefinitionEditor } from '../editors/ItemDefinitionEditor';
+import { GenericJsonTextEditor } from '../editors/GenericJsonTextEditor';
 import { LangEditor } from '../editors/LangEditor';
 import { TextsEditor } from '../editors/TextsEditor';
 import { PackMcmetaEditor } from '../editors/PackMcmetaEditor';
@@ -98,10 +100,22 @@ export const WorkspaceShell: React.FC = () => {
     }
     if (lower.endsWith('sounds.json')) return <SoundsJsonEditor path={activePath} />;
     if (lower.includes('/models/') && lower.endsWith('.json')) return <Model3DEditor path={activePath} />;
+    if (lower.includes('/items/') && lower.endsWith('.json')) return <ItemDefinitionEditor path={activePath} />;
     if (lower.includes('/blockstates/') && lower.endsWith('.json')) return <BlockstateEditor path={activePath} />;
     if (lower.includes('/lang/') && lower.endsWith('.json')) return <LangEditor path={activePath} />;
     if (lower.includes('/font/') && lower.endsWith('.json')) return <FontGlyphEditor path={activePath} />;
     if (lower.endsWith('.txt')) return <TextsEditor path={activePath} />;
+    if (
+      lower.endsWith('.json') ||
+      lower.endsWith('.mcmeta') ||
+      lower.endsWith('.fsh') ||
+      lower.endsWith('.vsh') ||
+      lower.endsWith('.glsl') ||
+      lower.endsWith('.properties') ||
+      lower.endsWith('.cfg')
+    ) {
+      return <GenericJsonTextEditor path={activePath} />;
+    }
 
     return (
       <EmptyState

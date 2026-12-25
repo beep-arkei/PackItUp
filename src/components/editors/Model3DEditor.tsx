@@ -1,20 +1,24 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useProject } from '../../state/ProjectContext';
+import type { AssetStatus } from '../../core/types';
+import {
+  assetPathToModelRef,
+  normalizeModelRef,
+  resolveModelChain,
+  resolveTextureVariable,
+  type DisplaySlot,
+  type DisplayTransform,
+  type MinecraftModelJson,
+  type ResolvedMinecraftModel,
+} from '../../core/minecraftModelResolver';
+import { applyDisplayTransform, buildThreeModelGroup } from '../../core/threeModelBuilder';
 import { RotaryDial } from '../ui/RotaryDial';
 import { PrecisionSlider } from '../ui/PrecisionSlider';
+import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
-
-type DisplaySlot =
-  | 'firstperson_righthand'
-  | 'firstperson_lefthand'
-  | 'thirdperson_righthand'
-  | 'thirdperson_lefthand'
-  | 'gui'
-  | 'ground'
-  | 'fixed';
 
 const DISPLAY_SLOTS: { id: DisplaySlot; label: string }[] = [
   { id: 'firstperson_righthand', label: '1st Person R' },
@@ -22,6 +26,7 @@ const DISPLAY_SLOTS: { id: DisplaySlot; label: string }[] = [
   { id: 'thirdperson_righthand', label: '3rd Person R' },
   { id: 'thirdperson_lefthand', label: '3rd Person L' },
   { id: 'gui', label: 'GUI' },
+  { id: 'head', label: 'Head' },
   { id: 'ground', label: 'Ground' },
   { id: 'fixed', label: 'Item Frame' },
 ];
@@ -32,60 +37,81 @@ const PARENT_PRESETS = [
   'minecraft:block/cube_bottom_top',
   'minecraft:block/orientable',
   'minecraft:block/cross',
+  'minecraft:block/fence_post',
+  'minecraft:block/fence_side',
+  'minecraft:block/fence_inventory',
+  'minecraft:block/stairs',
+  'minecraft:block/slab',
   'minecraft:item/generated',
   'minecraft:item/handheld',
 ];
 
-interface ModelElement {
-  from: [number, number, number];
-  to: [number, number, number];
-  faces?: Record<string, { texture?: string }>;
-}
-
-interface DisplayTransform {
-  rotation?: [number, number, number];
-  translation?: [number, number, number];
-  scale?: [number, number, number];
-}
-
-interface MinecraftModelJson {
-  parent?: string;
-  textures?: Record<string, string>;
-  elements?: ModelElement[];
-  display?: Partial<Record<DisplaySlot, DisplayTransform>>;
-}
-
-function textureRefToPath(ref: string): string {
-  const clean = ref.replace(/^minecraft:/, '');
-  return `assets/minecraft/textures/${clean}.png`;
-}
-
 export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
-  const { assets, readAssetData, saveAssetEdit, pushToast } = useProject();
+  const {
+    assets,
+    readAssetData,
+    saveAssetEdit,
+    resetAssetToVanilla,
+    setAssetStatuses,
+    setActivePath,
+    refreshTextValidation,
+    pushToast,
+  } = useProject();
+
   const [model, setModel] = useState<MinecraftModelJson>({});
+  const [resolved, setResolved] = useState<ResolvedMinecraftModel | null>(null);
   const [rawMode, setRawMode] = useState(false);
   const [rawText, setRawText] = useState('{}');
   const [slot, setSlot] = useState<DisplaySlot>('gui');
+  const [previewTransform, setPreviewTransform] = useState(false);
   const [lightAngle, setLightAngle] = useState(45);
   const [missing, setMissing] = useState(false);
   const [unresolvedCount, setUnresolvedCount] = useState(0);
 
   const mountRef = useRef<HTMLDivElement>(null);
-  const groupRef = useRef<THREE.Group | null>(null);
+  const orbitRef = useRef<THREE.Group | null>(null);
+  const modelHolderRef = useRef<THREE.Group | null>(null);
   const lightRef = useRef<THREE.DirectionalLight | null>(null);
-  const rotRef = useRef({ x: 0.4, y: 0.7 });
+  const rotRef = useRef({ x: 0.42, y: 0.72 });
   const dragRef = useRef<{ x: number; y: number } | null>(null);
+
+  const assetEntry = assets.find((a) => a.path === path);
+  const currentStatus: AssetStatus = assetEntry?.status ?? 'vanilla';
 
   const availableTextureRefs = useMemo(
     () =>
       assets
         .filter((a) => a.tags.mediaType === 'texture' && a.path.includes('/textures/'))
-        .map((a) => a.path.replace(/^assets\/minecraft\/textures\//, '').replace(/\.png$/i, '')),
+        .map((a) => `minecraft:${a.path.replace(/^assets\/minecraft\/textures\//, '').replace(/\.png$/i, '')}`),
     [assets]
   );
 
+  const availableModelRefs = useMemo(() => {
+    const fromAssets = assets
+      .filter((a) => a.tags.mediaType === 'model' && a.path.includes('/models/'))
+      .map((a) => assetPathToModelRef(a.path));
+    return Array.from(new Set([...PARENT_PRESETS, ...fromAssets]));
+  }, [assets]);
+
+  const readJsonByPath = useCallback(
+    async (assetPath: string): Promise<MinecraftModelJson | null> => {
+      const bin = await readAssetData(assetPath);
+      if (!bin) return null;
+      try {
+        return JSON.parse(new TextDecoder().decode(bin.data)) as MinecraftModelJson;
+      } catch {
+        return null;
+      }
+    },
+    [readAssetData]
+  );
+
   useEffect(() => {
+    let cancelled = false;
+    setMissing(false);
+    setRawMode(false);
     void readAssetData(path).then((bin) => {
+      if (cancelled) return;
       if (!bin) {
         setMissing(true);
         return;
@@ -98,19 +124,34 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
         setRawMode(true);
       }
     });
+    return () => {
+      cancelled = true;
+    };
   }, [path, readAssetData]);
 
-  // Build Three.js scene from model cuboids (strictly real textures; wireframe if unresolved)
+  // Recursively resolve parent chain whenever `model` or `path` changes
+  useEffect(() => {
+    if (missing) return;
+    let cancelled = false;
+    void resolveModelChain(path, readJsonByPath, model).then((res) => {
+      if (!cancelled) setResolved(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, model, missing, readJsonByPath]);
+
+  // Build Three.js scene from resolved model geometry, parent elements, UVs & rotations
   useEffect(() => {
     const container = mountRef.current;
-    if (!container || rawMode) return;
+    if (!container || rawMode || !resolved) return;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0e0e10);
     const w = container.clientWidth || 400;
     const h = container.clientHeight || 360;
     const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
-    camera.position.set(0, 0, 3.2);
+    camera.position.set(0, 0, 2.8);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -119,128 +160,43 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.72));
     const dir = new THREE.DirectionalLight(0xffffff, 0.85);
     const rad = (lightAngle * Math.PI) / 180;
     dir.position.set(Math.cos(rad) * 4, 3, Math.sin(rad) * 4);
     scene.add(dir);
     lightRef.current = dir;
 
-    const grid = new THREE.GridHelper(4, 16, 0x3f3f46, 0x222226);
-    grid.position.y = -0.85;
+    const grid = new THREE.GridHelper(3, 12, 0x3f3f46, 0x222226);
+    grid.position.y = -0.5;
     scene.add(grid);
 
-    const group = new THREE.Group();
-    group.rotation.set(rotRef.current.x, rotRef.current.y, 0);
-    scene.add(group);
-    groupRef.current = group;
+    const orbit = new THREE.Group();
+    orbit.rotation.set(rotRef.current.x, rotRef.current.y, 0);
+    scene.add(orbit);
+    orbitRef.current = orbit;
+
+    const modelHolder = new THREE.Group();
+    orbit.add(modelHolder);
+    modelHolderRef.current = modelHolder;
 
     let disposed = false;
-    const textures: THREE.Texture[] = [];
-    const geos: THREE.BufferGeometry[] = [];
-    const mats: THREE.Material[] = [];
+    let builtDispose: (() => void) | null = null;
 
-    const loadTex = async (ref: string | undefined): Promise<THREE.Texture | null> => {
-      if (!ref) return null;
-      let resolved = ref;
-      if (resolved.startsWith('#')) {
-        const key = resolved.slice(1);
-        resolved = model.textures?.[key] ?? '';
-        if (resolved.startsWith('#')) resolved = model.textures?.[resolved.slice(1)] ?? '';
+    void buildThreeModelGroup(resolved, readAssetData, {
+      isDisposed: () => disposed,
+    }).then((built) => {
+      if (disposed) {
+        built.dispose();
+        return;
       }
-      if (!resolved || resolved.startsWith('#')) return null;
-      const bin = await readAssetData(textureRefToPath(resolved));
-      if (!bin || disposed) return null;
-      const url = URL.createObjectURL(new Blob([bin.data], { type: 'image/png' }));
-      try {
-        const img = new Image();
-        await new Promise<void>((res, rej) => {
-          img.onload = () => res();
-          img.onerror = () => rej();
-          img.src = url;
-        });
-        if (disposed) return null;
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || 16;
-        canvas.height = img.naturalHeight || 16;
-        canvas.getContext('2d')!.drawImage(img, 0, 0);
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.magFilter = THREE.NearestFilter;
-        tex.minFilter = THREE.NearestFilter;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.needsUpdate = true;
-        textures.push(tex);
-        return tex;
-      } catch {
-        return null;
-      } finally {
-        URL.revokeObjectURL(url);
+      builtDispose = built.dispose;
+      modelHolder.add(built.group);
+      setUnresolvedCount(built.unresolvedCount);
+      if (previewTransform) {
+        applyDisplayTransform(modelHolder, resolved.display[slot]);
       }
-    };
-
-    const populate = async () => {
-      const elements: ModelElement[] =
-        model.elements && model.elements.length > 0
-          ? model.elements
-          : [
-              {
-                from: [0, 0, 0],
-                to: [16, 16, 16],
-                faces: {
-                  north: { texture: Object.keys(model.textures ?? {})[0] ? `#${Object.keys(model.textures ?? {})[0]}` : undefined },
-                },
-              },
-            ];
-
-      let missingTex = 0;
-      const texCache = new Map<string, THREE.Texture | null>();
-      const getCachedTex = async (ref?: string) => {
-        if (!ref) return null;
-        if (texCache.has(ref)) return texCache.get(ref)!;
-        const t = await loadTex(ref);
-        texCache.set(ref, t);
-        return t;
-      };
-
-      const defaultTexRef = Object.values(model.textures ?? {})[0];
-      const defaultTex = await getCachedTex(defaultTexRef);
-
-      for (const el of elements) {
-        const sx = Math.max(0.02, (el.to[0] - el.from[0]) / 16);
-        const sy = Math.max(0.02, (el.to[1] - el.from[1]) / 16);
-        const sz = Math.max(0.02, (el.to[2] - el.from[2]) / 16);
-        const cx = ((el.from[0] + el.to[0]) / 2 - 8) / 16;
-        const cy = ((el.from[1] + el.to[1]) / 2 - 8) / 16;
-        const cz = ((el.from[2] + el.to[2]) / 2 - 8) / 16;
-
-        const geo = new THREE.BoxGeometry(sx, sy, sz);
-        geos.push(geo);
-
-        const faceKeys = ['east', 'west', 'up', 'down', 'south', 'north'];
-        const faceMats: THREE.Material[] = [];
-        for (const fk of faceKeys) {
-          const ref = el.faces?.[fk]?.texture ?? defaultTexRef;
-          const tex = ref ? await getCachedTex(ref) : defaultTex;
-          if (tex) {
-            const m = new THREE.MeshLambertMaterial({ map: tex, transparent: true });
-            mats.push(m);
-            faceMats.push(m);
-          } else {
-            missingTex++;
-            const m = new THREE.MeshBasicMaterial({ color: 0x3f3f46, wireframe: true });
-            mats.push(m);
-            faceMats.push(m);
-          }
-        }
-        const mesh = new THREE.Mesh(geo, faceMats);
-        mesh.position.set(cx, cy, cz);
-        group.add(mesh);
-      }
-
-      if (!disposed) setUnresolvedCount(missingTex);
-    };
-
-    void populate();
+    });
 
     let raf = 0;
     const tick = () => {
@@ -266,34 +222,43 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
       disposed = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
-      textures.forEach((t) => t.dispose());
-      geos.forEach((g) => g.dispose());
-      mats.forEach((m) => m.dispose());
+      builtDispose?.();
       renderer.dispose();
     };
-  }, [model, rawMode, readAssetData]);
+  }, [resolved, rawMode, readAssetData]);
 
+  // Apply light angle updates without rebuilding geometry
   useEffect(() => {
     if (!lightRef.current) return;
     const rad = (lightAngle * Math.PI) / 180;
     lightRef.current.position.set(Math.cos(rad) * 4, 3, Math.sin(rad) * 4);
   }, [lightAngle]);
 
-  const currentTransform: Required<DisplayTransform> = {
-    rotation: model.display?.[slot]?.rotation ?? [0, 0, 0],
-    translation: model.display?.[slot]?.translation ?? [0, 0, 0],
-    scale: model.display?.[slot]?.scale ?? [1, 1, 1],
+  // Apply active display transform live when toggled
+  useEffect(() => {
+    if (!modelHolderRef.current || !resolved) return;
+    if (previewTransform) {
+      applyDisplayTransform(modelHolderRef.current, resolved.display[slot]);
+    } else {
+      applyDisplayTransform(modelHolderRef.current, undefined);
+    }
+  }, [previewTransform, slot, resolved]);
+
+  const activeTransform: Required<DisplayTransform> = {
+    rotation: model.display?.[slot]?.rotation ?? resolved?.display[slot]?.rotation ?? [0, 0, 0],
+    translation: model.display?.[slot]?.translation ?? resolved?.display[slot]?.translation ?? [0, 0, 0],
+    scale: model.display?.[slot]?.scale ?? resolved?.display[slot]?.scale ?? [1, 1, 1],
   };
 
   const updateTransform = (field: keyof DisplayTransform, axis: 0 | 1 | 2, val: number) => {
-    const arr: [number, number, number] = [...currentTransform[field]];
+    const arr: [number, number, number] = [...activeTransform[field]];
     arr[axis] = val;
     setModel((prev) => ({
       ...prev,
       display: {
         ...prev.display,
         [slot]: {
-          ...currentTransform,
+          ...activeTransform,
           [field]: arr,
         },
       },
@@ -309,6 +274,7 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
       return;
     }
     await saveAssetEdit(path, out, { mimeType: 'application/json' });
+    refreshTextValidation(path, out);
     setRawText(out);
     pushToast(`Saved ${path.split('/').pop()}.`, 'success');
   };
@@ -322,13 +288,37 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
     );
   }
 
+  const allTextureKeys = Array.from(
+    new Set([
+      ...Object.keys(model.textures ?? {}),
+      ...Object.keys(resolved?.textures ?? {}),
+    ])
+  );
+
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]">
-      <div className="h-9 px-2.5 shrink-0 flex items-center justify-between bg-[var(--bg-panel)] border-b border-[var(--border)]">
-        <span className="font-mono-tech text-[11px] text-[var(--text-secondary)] truncate">
-          {path}
-        </span>
-        <div className="flex items-center gap-1.5">
+      <div className="h-9 px-2.5 shrink-0 flex items-center justify-between gap-2 bg-[var(--bg-panel)] border-b border-[var(--border)]">
+        <div className="min-w-0 flex items-center gap-1.5 overflow-hidden">
+          <span className="font-mono-tech text-[11px] text-[var(--text-secondary)] truncate">
+            {path}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <select
+            value={currentStatus}
+            onChange={(e) => void setAssetStatuses([path], e.target.value as AssetStatus)}
+            className="h-6 px-1.5 text-[11px] bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px]"
+          >
+            <option value="vanilla">Vanilla</option>
+            <option value="wip">WIP</option>
+            <option value="completed">Completed</option>
+            <option value="ignored">Ignored</option>
+          </select>
+          {assetEntry?.edited && (
+            <ToolButton size="xs" variant="ghost" onClick={() => void resetAssetToVanilla([path])}>
+              Reset
+            </ToolButton>
+          )}
           <ToolButton
             size="xs"
             active={rawMode}
@@ -355,6 +345,40 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
         </div>
       </div>
 
+      {/* Parent Chain Breadcrumb */}
+      {resolved && resolved.parentChain.length > 1 && !rawMode && (
+        <div className="h-7 px-2.5 shrink-0 flex items-center gap-1.5 bg-[var(--bg-elevated)] border-b border-[var(--border)] font-mono-tech text-[10px] text-[var(--text-muted)] overflow-x-auto">
+          <span className="text-[var(--text-secondary)]">Chain:</span>
+          {resolved.parentChain.map((p, idx) => {
+            const label = p.split('/').pop()?.replace(/\.json$/i, '') ?? p;
+            const isSelf = idx === 0;
+            return (
+              <React.Fragment key={p}>
+                {idx > 0 && <span className="opacity-50">→</span>}
+                <button
+                  type="button"
+                  disabled={isSelf}
+                  onClick={() => setActivePath(p)}
+                  className={
+                    isSelf
+                      ? 'text-[var(--text-primary)] font-semibold'
+                      : 'text-[var(--accent)] hover:underline cursor-pointer'
+                  }
+                  title={p}
+                >
+                  {label}
+                </button>
+              </React.Fragment>
+            );
+          })}
+          {resolved.elementsSource && resolved.elementsSource !== path && (
+            <span className="ml-auto text-[var(--text-muted)]">
+              {resolved.elements.length} el from {resolved.elementsSource.split('/').pop()}
+            </span>
+          )}
+        </div>
+      )}
+
       {rawMode ? (
         <textarea
           value={rawText}
@@ -373,22 +397,38 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
               }}
               onPointerMove={(e) => {
-                if (!dragRef.current || !groupRef.current) return;
+                if (!dragRef.current || !orbitRef.current) return;
                 const dx = e.clientX - dragRef.current.x;
                 const dy = e.clientY - dragRef.current.y;
                 dragRef.current = { x: e.clientX, y: e.clientY };
                 rotRef.current.y += dx * 0.012;
                 rotRef.current.x = Math.max(-1.4, Math.min(1.4, rotRef.current.x + dy * 0.012));
-                groupRef.current.rotation.set(rotRef.current.x, rotRef.current.y, 0);
+                orbitRef.current.rotation.set(rotRef.current.x, rotRef.current.y, 0);
               }}
               onPointerUp={() => { dragRef.current = null; }}
               className="w-full h-full cursor-grab active:cursor-grabbing"
             />
-            {unresolvedCount > 0 && (
-              <div className="absolute bottom-2 left-2 px-2 py-1 bg-[var(--bg-panel)] border border-[var(--border-strong)] font-mono-tech text-[10px] text-[var(--warning)]">
-                {unresolvedCount} face texture(s) unresolved — wireframe shown (no placeholder textures).
+
+            {resolved?.isBuiltinEntity && (
+              <div className="absolute bottom-2 left-2 px-2 py-1 bg-[var(--bg-panel)] border border-[var(--border-strong)] font-mono-tech text-[10px] text-[var(--text-secondary)]">
+                Built-in entity model (rendered by Minecraft code, no JSON cuboids).
               </div>
             )}
+
+            {!resolved?.isBuiltinEntity && resolved && resolved.elements.length === 0 && !resolved.isGeneratedItem && (
+              <div className="absolute bottom-2 left-2 px-2 py-1 bg-[var(--bg-panel)] border border-[var(--border-strong)] font-mono-tech text-[10px] text-[var(--warning)]">
+                {resolved.missingParents.length > 0
+                  ? `Parent model not found: ${resolved.missingParents[0]}`
+                  : 'Model defines no elements or parent geometry.'}
+              </div>
+            )}
+
+            {unresolvedCount > 0 && (
+              <div className="absolute bottom-2 right-2 px-2 py-1 bg-[var(--bg-panel)] border border-[var(--border-strong)] font-mono-tech text-[10px] text-[var(--warning)]">
+                {unresolvedCount} unresolved face(s) — wireframe shown.
+              </div>
+            )}
+
             <div className="absolute top-2 right-2 p-2 bg-[var(--bg-panel)] border border-[var(--border)]">
               <RotaryDial
                 label="Light"
@@ -404,19 +444,32 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
           </div>
 
           {/* Inspector Sidebar */}
-          <aside className="w-[290px] shrink-0 h-full overflow-auto bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-4 divide-y divide-[var(--border)]">
+          <aside className="w-[310px] shrink-0 h-full overflow-auto bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-4 divide-y divide-[var(--border)]">
             <div className="flex flex-col gap-2">
-              <span className="inspector-heading">Parent Preset</span>
-              <select
-                value={model.parent ?? ''}
-                onChange={(e) => setModel((prev) => ({ ...prev, parent: e.target.value || undefined }))}
-                className="h-7 px-2 font-mono-tech text-[11px] bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px]"
-              >
-                <option value="">None (custom elements)</option>
-                {PARENT_PRESETS.map((p) => (
-                  <option key={p} value={p}>{p}</option>
+              <span className="inspector-heading">Parent Model</span>
+              <div className="flex items-center gap-1">
+                <input
+                  list="packitup-model-refs"
+                  value={model.parent ?? ''}
+                  placeholder="None (custom elements)"
+                  onChange={(e) => setModel((prev) => ({ ...prev, parent: e.target.value || undefined }))}
+                  className="flex-1 min-w-0 h-7 px-2 font-mono-tech text-[11px] bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px]"
+                />
+                {model.parent && !model.parent.startsWith('builtin/') && (
+                  <ToolButton
+                    size="xs"
+                    title="Open parent model"
+                    onClick={() => setActivePath(normalizeModelRef(model.parent!))}
+                  >
+                    <PixelIcon name="external" size={16} />
+                  </ToolButton>
+                )}
+              </div>
+              <datalist id="packitup-model-refs">
+                {availableModelRefs.slice(0, 600).map((m) => (
+                  <option key={m} value={m} />
                 ))}
-              </select>
+              </datalist>
             </div>
 
             {/* Texture Slot Mapper */}
@@ -426,34 +479,58 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
                 <ToolButton
                   size="xs"
                   onClick={() => {
-                    const key = `tex${Object.keys(model.textures ?? {}).length}`;
+                    const key = `tex${allTextureKeys.length}`;
                     setModel((prev) => ({
                       ...prev,
-                      textures: { ...prev.textures, [key]: availableTextureRefs[0] ?? 'block/stone' },
+                      textures: { ...prev.textures, [key]: availableTextureRefs[0] ?? 'minecraft:block/stone' },
                     }));
                   }}
                 >
                   <PixelIcon name="plus" size={16} />
                 </ToolButton>
               </div>
-              {Object.entries(model.textures ?? {}).map(([key, val]) => (
-                <div key={key} className="flex items-center gap-1.5">
-                  <span className="font-mono-tech text-[10px] text-[var(--accent)] w-14 truncate">#{key}</span>
-                  <input
-                    list="packitup-tex-refs"
-                    value={val}
-                    onChange={(e) =>
-                      setModel((prev) => ({
-                        ...prev,
-                        textures: { ...prev.textures, [key]: e.target.value },
-                      }))
-                    }
-                    className="flex-1 min-w-0 h-6 px-1.5 font-mono-tech text-[10px] bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
-                  />
-                </div>
-              ))}
+              {allTextureKeys.map((key) => {
+                const isOwn = model.textures && key in model.textures;
+                const displayVal = isOwn ? model.textures![key] : resolved?.textures[key] ?? '';
+                const targetPath = resolved
+                  ? resolveTextureVariable(displayVal, resolved.textures)
+                  : null;
+                return (
+                  <div key={key} className="flex items-center gap-1.5">
+                    <span
+                      className={`font-mono-tech text-[10px] min-w-[68px] max-w-[82px] truncate ${
+                        isOwn ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                      }`}
+                      title={isOwn ? `#${key}` : `#${key} (inherited)`}
+                    >
+                      #{key}
+                    </span>
+                    <input
+                      list="packitup-tex-refs"
+                      value={displayVal}
+                      onChange={(e) =>
+                        setModel((prev) => ({
+                          ...prev,
+                          textures: { ...prev.textures, [key]: e.target.value },
+                        }))
+                      }
+                      className="flex-1 min-w-0 h-6 px-1.5 font-mono-tech text-[10px] bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
+                    />
+                    {targetPath && (
+                      <ToolButton
+                        size="xs"
+                        variant="ghost"
+                        title={`Open ${targetPath}`}
+                        onClick={() => setActivePath(targetPath)}
+                      >
+                        <PixelIcon name="external" size={16} />
+                      </ToolButton>
+                    )}
+                  </div>
+                );
+              })}
               <datalist id="packitup-tex-refs">
-                {availableTextureRefs.slice(0, 500).map((r) => (
+                {availableTextureRefs.slice(0, 600).map((r) => (
                   <option key={r} value={r} />
                 ))}
               </datalist>
@@ -461,7 +538,14 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
 
             {/* Display Transform Sliders */}
             <div className="pt-3 flex flex-col gap-2">
-              <span className="inspector-heading">Display Transform</span>
+              <div className="flex items-center justify-between">
+                <span className="inspector-heading">Display Transform</span>
+                <ToggleSwitch
+                  checked={previewTransform}
+                  onChange={setPreviewTransform}
+                  label="Preview"
+                />
+              </div>
               <div className="flex flex-wrap gap-1">
                 {DISPLAY_SLOTS.map((ds) => (
                   <ToolButton
@@ -476,21 +560,21 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
               </div>
               <div className="flex flex-col gap-1 mt-1">
                 <span className="text-[10px] font-mono-tech text-[var(--text-muted)]">ROTATION (°)</span>
-                <PrecisionSlider label="X" value={currentTransform.rotation[0]} min={-180} max={180} labelWidth="w-4" onChange={(v) => updateTransform('rotation', 0, v)} />
-                <PrecisionSlider label="Y" value={currentTransform.rotation[1]} min={-180} max={180} labelWidth="w-4" onChange={(v) => updateTransform('rotation', 1, v)} />
-                <PrecisionSlider label="Z" value={currentTransform.rotation[2]} min={-180} max={180} labelWidth="w-4" onChange={(v) => updateTransform('rotation', 2, v)} />
+                <PrecisionSlider label="X" value={activeTransform.rotation[0]} min={-180} max={180} labelWidth="w-4" onChange={(v) => updateTransform('rotation', 0, v)} />
+                <PrecisionSlider label="Y" value={activeTransform.rotation[1]} min={-180} max={180} labelWidth="w-4" onChange={(v) => updateTransform('rotation', 1, v)} />
+                <PrecisionSlider label="Z" value={activeTransform.rotation[2]} min={-180} max={180} labelWidth="w-4" onChange={(v) => updateTransform('rotation', 2, v)} />
               </div>
               <div className="flex flex-col gap-1">
                 <span className="text-[10px] font-mono-tech text-[var(--text-muted)]">POSITION</span>
-                <PrecisionSlider label="X" value={currentTransform.translation[0]} min={-80} max={80} step={0.5} labelWidth="w-4" onChange={(v) => updateTransform('translation', 0, v)} />
-                <PrecisionSlider label="Y" value={currentTransform.translation[1]} min={-80} max={80} step={0.5} labelWidth="w-4" onChange={(v) => updateTransform('translation', 1, v)} />
-                <PrecisionSlider label="Z" value={currentTransform.translation[2]} min={-80} max={80} step={0.5} labelWidth="w-4" onChange={(v) => updateTransform('translation', 2, v)} />
+                <PrecisionSlider label="X" value={activeTransform.translation[0]} min={-80} max={80} step={0.5} labelWidth="w-4" onChange={(v) => updateTransform('translation', 0, v)} />
+                <PrecisionSlider label="Y" value={activeTransform.translation[1]} min={-80} max={80} step={0.5} labelWidth="w-4" onChange={(v) => updateTransform('translation', 1, v)} />
+                <PrecisionSlider label="Z" value={activeTransform.translation[2]} min={-80} max={80} step={0.5} labelWidth="w-4" onChange={(v) => updateTransform('translation', 2, v)} />
               </div>
               <div className="flex flex-col gap-1">
                 <span className="text-[10px] font-mono-tech text-[var(--text-muted)]">SCALE</span>
-                <PrecisionSlider label="X" value={currentTransform.scale[0]} min={0} max={4} step={0.05} labelWidth="w-4" onChange={(v) => updateTransform('scale', 0, v)} />
-                <PrecisionSlider label="Y" value={currentTransform.scale[1]} min={0} max={4} step={0.05} labelWidth="w-4" onChange={(v) => updateTransform('scale', 1, v)} />
-                <PrecisionSlider label="Z" value={currentTransform.scale[2]} min={0} max={4} step={0.05} labelWidth="w-4" onChange={(v) => updateTransform('scale', 2, v)} />
+                <PrecisionSlider label="X" value={activeTransform.scale[0]} min={0} max={4} step={0.05} labelWidth="w-4" onChange={(v) => updateTransform('scale', 0, v)} />
+                <PrecisionSlider label="Y" value={activeTransform.scale[1]} min={0} max={4} step={0.05} labelWidth="w-4" onChange={(v) => updateTransform('scale', 1, v)} />
+                <PrecisionSlider label="Z" value={activeTransform.scale[2]} min={0} max={4} step={0.05} labelWidth="w-4" onChange={(v) => updateTransform('scale', 2, v)} />
               </div>
             </div>
           </aside>

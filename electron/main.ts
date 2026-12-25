@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
-import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import { existsSync, watch, type FSWatcher } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,8 +11,50 @@ import type {
   NativeEnvironmentInfo,
   NativeExportOptions,
   NativeJarEntry,
+  OpenInPaintResult,
 } from './types';
 import { reloadMinecraftWindow } from './minecraftReload';
+
+interface PaintWatchSession {
+  dir: string;
+  filePath: string;
+  watcher: FSWatcher;
+  timer?: NodeJS.Timeout;
+  lastHash: string;
+}
+
+const paintSessions = new Map<string, PaintWatchSession>();
+
+function isValidPngBuffer(buf: Buffer): boolean {
+  return (
+    buf.length >= 24 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  );
+}
+
+async function cleanupPaintSession(sessionId: string): Promise<void> {
+  const s = paintSessions.get(sessionId);
+  if (!s) return;
+  paintSessions.delete(sessionId);
+  if (s.timer) clearTimeout(s.timer);
+  try {
+    s.watcher.close();
+  } catch {
+    // ignore
+  }
+  try {
+    await fs.rm(s.dir, { recursive: true, force: true });
+  } catch {
+    // Paint may still hold a handle; safe to leave in OS temp dir
+  }
+}
 
 const isDev = process.argv.includes('--dev') || process.env.PACKITUP_DEV === '1';
 
@@ -325,6 +369,90 @@ function registerIpcHandlers(): void {
       });
     }
   });
+
+  ipcMain.handle(
+    'packitup:open-in-paint',
+    async (_evt, suggestedName: string, pngBytes: Uint8Array): Promise<OpenInPaintResult> => {
+      if (process.platform !== 'win32') {
+        return { error: 'Open in Paint is only available on Windows.' };
+      }
+
+      const sessionId = crypto.randomUUID();
+      const baseName = path.basename(suggestedName || 'texture.png').replace(/[<>:"/\\|?*]/g, '_');
+      const fileName = baseName.toLowerCase().endsWith('.png') ? baseName : `${baseName}.png`;
+      const sessionDir = path.join(os.tmpdir(), 'packitup-paint', sessionId);
+      const filePath = path.join(sessionDir, fileName);
+
+      try {
+        await fs.mkdir(sessionDir, { recursive: true });
+        const initialBuf = Buffer.from(pngBytes);
+        await fs.writeFile(filePath, initialBuf);
+        const lastHash = crypto.createHash('sha256').update(initialBuf).digest('hex');
+
+        const watcher = watch(sessionDir, () => {
+          const active = paintSessions.get(sessionId);
+          if (!active) return;
+          if (active.timer) clearTimeout(active.timer);
+          active.timer = setTimeout(() => {
+            void (async () => {
+              const current = paintSessions.get(sessionId);
+              if (!current || !mainWindow || mainWindow.isDestroyed()) return;
+              try {
+                const updated = await fs.readFile(current.filePath);
+                if (!isValidPngBuffer(updated)) return;
+                const nextHash = crypto.createHash('sha256').update(updated).digest('hex');
+                if (nextHash === current.lastHash) return;
+                current.lastHash = nextHash;
+                mainWindow.webContents.send('packitup:paint-updated', {
+                  sessionId,
+                  data: new Uint8Array(updated.buffer, updated.byteOffset, updated.byteLength),
+                });
+              } catch {
+                // Ignore transient locked/partial writes during atomic rename
+              }
+            })();
+          }, 220);
+        });
+
+        paintSessions.set(sessionId, {
+          dir: sessionDir,
+          filePath,
+          watcher,
+          lastHash,
+        });
+
+        const spawnErr = await new Promise<string | null>((resolve) => {
+          try {
+            const child = spawn('mspaint.exe', [filePath], {
+              detached: true,
+              stdio: 'ignore',
+            });
+            child.once('error', (err) => resolve(err.message));
+            child.once('spawn', () => {
+              child.unref();
+              resolve(null);
+            });
+          } catch (err) {
+            resolve(err instanceof Error ? err.message : 'Failed to launch mspaint.exe');
+          }
+        });
+
+        if (spawnErr) {
+          await cleanupPaintSession(sessionId);
+          return { error: `Could not launch Microsoft Paint: ${spawnErr}` };
+        }
+
+        return { sessionId, tempPath: filePath };
+      } catch (err) {
+        await cleanupPaintSession(sessionId);
+        return { error: err instanceof Error ? err.message : 'Failed to open image in Paint.' };
+      }
+    }
+  );
+
+  ipcMain.handle('packitup:stop-paint-watch', async (_evt, sessionId: string) => {
+    await cleanupPaintSession(sessionId);
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -356,6 +484,20 @@ if (!gotLock) {
     });
   });
 }
+
+app.on('will-quit', () => {
+  for (const id of Array.from(paintSessions.keys())) {
+    const s = paintSessions.get(id);
+    if (!s) continue;
+    if (s.timer) clearTimeout(s.timer);
+    try {
+      s.watcher.close();
+    } catch {
+      // ignore
+    }
+    paintSessions.delete(id);
+  }
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

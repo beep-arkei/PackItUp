@@ -83,8 +83,17 @@ export function classifyAssetPath(path: string): AssetMetadataTags {
   else if (norm.endsWith('.ogg') || norm.endsWith('.wav') || norm.endsWith('.mp3') || norm.endsWith('.flac')) {
     mediaType = 'audio';
   } else if (norm.includes('/models/') && norm.endsWith('.json')) mediaType = 'model';
+  else if (norm.includes('/items/') && norm.endsWith('.json')) mediaType = 'model';
   else if (norm.includes('/blockstates/') && norm.endsWith('.json')) mediaType = 'blockstate';
-  else if (norm.includes('/lang/') || norm.includes('/texts/') || norm.endsWith('.txt') || norm === 'pack.mcmeta') {
+  else if (
+    norm.includes('/lang/') ||
+    norm.includes('/texts/') ||
+    norm.endsWith('.txt') ||
+    norm === 'pack.mcmeta' ||
+    norm.endsWith('.fsh') ||
+    norm.endsWith('.vsh') ||
+    norm.endsWith('.glsl')
+  ) {
     mediaType = 'text';
   }
 
@@ -133,13 +142,24 @@ export function classifyAssetPath(path: string): AssetMetadataTags {
     } else {
       domain = 'registry';
     }
-  } else if (norm.includes('/models/') || norm.includes('/blockstates/')) {
+  } else if (norm.includes('/models/') || norm.includes('/blockstates/') || norm.includes('/items/')) {
     category = 'models';
     domain = norm.includes('/blockstates/')
       ? 'blockstate'
-      : norm.includes('/models/item/')
-        ? 'item_model'
-        : 'block_model';
+      : norm.includes('/items/')
+        ? 'item_def'
+        : norm.includes('/models/item/')
+          ? 'item_model'
+          : 'block_model';
+  } else if (norm.includes('/atlases/') || norm.includes('/equipment/') || norm.includes('/waypoint_style/')) {
+    category = 'models';
+    domain = norm.includes('/atlases/') ? 'atlas' : norm.includes('/equipment/') ? 'equipment' : 'waypoint';
+  } else if (norm.includes('/particles/') && norm.endsWith('.json')) {
+    category = 'particles';
+    domain = 'particle_def';
+  } else if (norm.includes('/shaders/') || norm.includes('/post_effect/')) {
+    category = 'environment';
+    domain = norm.includes('/post_effect/') ? 'post_effect' : 'shader';
   } else if (norm.includes('/textures/')) {
     category = 'environment';
     domain = 'texture';

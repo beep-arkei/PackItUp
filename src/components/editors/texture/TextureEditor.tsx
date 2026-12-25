@@ -7,6 +7,7 @@ import { McmetaTimeline } from './McmetaTimeline';
 import { Texture3DPreview } from './Texture3DPreview';
 import { PixelizeModal } from './PixelizeModal';
 import { computeRecommendedDimensions } from '../../../core/pixelize';
+import { getDesktopBridge, isDesktopApp } from '../../../core/desktopBridge';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { EmptyState } from '../../ui/EmptyState';
@@ -62,8 +63,18 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     isFromImport: boolean;
   } | null>(null);
 
+  // Open in Paint live-sync session
+  const [paintSessionId, setPaintSessionId] = useState<string | null>(null);
+  const paintSessionRef = useRef<string | null>(null);
+  paintSessionRef.current = paintSessionId;
+  const desktopAvailable = isDesktopApp();
+
   const pixelCanvasRef = useRef<PixelArtCanvasHandle | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const modeRef = useRef<TextureMode>(mode);
+  modeRef.current = mode;
+  const dimsRef = useRef(dims);
+  dimsRef.current = dims;
   const [liveCanvasSnapshot, setLiveCanvasSnapshot] = useState<HTMLCanvasElement | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -162,6 +173,84 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, [handleIncomingCanvas]);
+
+  // Stop active Paint watcher when switching textures or unmounting
+  useEffect(() => {
+    return () => {
+      const id = paintSessionRef.current;
+      if (id) {
+        void getDesktopBridge()?.stopPaintWatch(id);
+        paintSessionRef.current = null;
+      }
+      setPaintSessionId(null);
+    };
+  }, [path]);
+
+  // Listen for live PNG updates from Microsoft Paint
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    const unsubscribe = bridge.onPaintFileUpdated(({ sessionId, data }) => {
+      if (!paintSessionRef.current || sessionId !== paintSessionRef.current) return;
+      void (async () => {
+        try {
+          const buf = data.slice().buffer;
+          const canvas = await decodeImageBufferToCanvas(buf, 'image/png');
+          const curDims = dimsRef.current;
+          if (
+            canvas.width === curDims.width &&
+            canvas.height === curDims.height &&
+            pixelCanvasRef.current &&
+            modeRef.current === 'pixel'
+          ) {
+            const imgData = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+            pixelCanvasRef.current.replaceAllWithUndo(imgData);
+          } else {
+            applyRawCanvas(canvas);
+          }
+          pushToast('Synced from Paint — click Save Edit to save.', 'success');
+        } catch {
+          pushToast('Could not decode updated PNG from Paint.', 'error');
+        }
+      })();
+    });
+    return unsubscribe;
+  }, [applyRawCanvas, pushToast]);
+
+  const handleOpenInPaint = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) {
+      pushToast('Open in Paint requires the PackItUp Windows (.exe) app.', 'info');
+      return;
+    }
+    const src = liveCanvasRef.current;
+    if (!src) return;
+    try {
+      if (paintSessionRef.current) {
+        await bridge.stopPaintWatch(paintSessionRef.current);
+        setPaintSessionId(null);
+      }
+      const pngBuf = await canvasToPngBuffer(src);
+      const fileName = path.split('/').pop() ?? 'texture.png';
+      const result = await bridge.openInPaint(fileName, new Uint8Array(pngBuf));
+      if ('error' in result) {
+        pushToast(result.error, 'error');
+        return;
+      }
+      setPaintSessionId(result.sessionId);
+      pushToast(`Opened ${fileName} in Paint. Save (Ctrl+S) in Paint to live-sync.`, 'info');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to open image in Paint.', 'error');
+    }
+  };
+
+  const handleStopPaintSync = async () => {
+    const id = paintSessionRef.current;
+    if (!id) return;
+    await getDesktopBridge()?.stopPaintWatch(id);
+    setPaintSessionId(null);
+    pushToast('Stopped Paint live sync.', 'info');
+  };
 
   const handleCompositeChange = useCallback((canvas: HTMLCanvasElement) => {
     liveCanvasRef.current = canvas;
@@ -297,6 +386,38 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
         </div>
 
         <div className="flex items-center gap-1.5">
+          {paintSessionId && (
+            <div
+              className="h-6 px-1.5 flex items-center gap-1 bg-[var(--bg-elevated)] border border-[var(--accent)]/60 rounded-[2px] text-[10px] font-mono-tech text-[var(--accent)]"
+              title="Watching temporary PNG for saves from Microsoft Paint"
+            >
+              <span className="w-1.5 h-1.5 bg-[var(--accent)] rounded-full" />
+              <span>Paint Sync</span>
+              <button
+                type="button"
+                onClick={() => void handleStopPaintSync()}
+                className="ml-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                aria-label="Stop Paint sync"
+                title="Stop watching Paint file"
+              >
+                <PixelIcon name="close" size={16} className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+          <ToolButton
+            size="xs"
+            variant="ghost"
+            disabled={!desktopAvailable}
+            title={
+              desktopAvailable
+                ? 'Open current texture in Microsoft Paint with live auto-sync'
+                : 'Open in Paint requires the PackItUp Windows (.exe) app'
+            }
+            onClick={() => void handleOpenInPaint()}
+          >
+            <PixelIcon name="palette" size={16} />
+            Open in Paint
+          </ToolButton>
           <ToolButton size="xs" variant="ghost" title="Import image from PC" onClick={() => importInputRef.current?.click()}>
             <PixelIcon name="upload" size={16} />
             Import

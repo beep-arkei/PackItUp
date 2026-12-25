@@ -45,6 +45,15 @@ export interface MinecraftReloadResult {
   error?: string;
 }
 
+export type OpenInPaintResult =
+  | { sessionId: string; tempPath: string }
+  | { error: string };
+
+export interface PaintUpdatedPayload {
+  sessionId: string;
+  data: Uint8Array;
+}
+
 export interface PackItUpDesktopBridge {
   getEnvironment: () => Promise<NativeEnvironmentInfo>;
   browseMinecraftDir: () => Promise<string | null>;
@@ -58,4 +67,7 @@ export interface PackItUpDesktopBridge {
   focusPackItUpWindow: () => Promise<void>;
   openResourcePacksFolder: (minecraftDir: string) => Promise<void>;
   setTitleBarTheme: (bgHex: string, symbolHex: string) => Promise<void>;
+  openInPaint: (suggestedName: string, pngBytes: Uint8Array) => Promise<OpenInPaintResult>;
+  stopPaintWatch: (sessionId: string) => Promise<void>;
+  onPaintFileUpdated: (cb: (payload: PaintUpdatedPayload) => void) => () => void;
 }

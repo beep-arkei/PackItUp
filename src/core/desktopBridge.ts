@@ -5,7 +5,9 @@ export type {
   NativeExportFile,
   NativeExportOptions,
   NativeJarEntry,
+  OpenInPaintResult,
   PackItUpDesktopBridge,
+  PaintUpdatedPayload,
 } from '../../electron/types';
 
 declare global {

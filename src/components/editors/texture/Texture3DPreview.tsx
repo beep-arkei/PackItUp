@@ -1,5 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { useProject } from '../../../state/ProjectContext';
+import {
+  buildEntityRigGroup,
+  detectEntityRig,
+  ENTITY_RIGS,
+  type EntityRigId,
+} from '../../../core/entityRigs';
+import {
+  resolveModelChain,
+  type MinecraftModelJson,
+} from '../../../core/minecraftModelResolver';
+import { buildExtrudedItemLayer, buildThreeModelGroup } from '../../../core/threeModelBuilder';
 import { RotaryDial } from '../../ui/RotaryDial';
 import { ToolButton } from '../../ui/ToolButton';
 
@@ -26,6 +38,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
   liveCanvas,
   resolveSiblingTexture,
 }) => {
+  const { readAssetData } = useProject();
   const mountRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<PreviewMeshMode>(() =>
     texturePath.includes('/item/')
@@ -34,11 +47,26 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
         ? 'entity'
         : 'block'
   );
+  const [rigId, setRigId] = useState<EntityRigId>(() =>
+    detectEntityRig(texturePath, liveCanvas?.width ?? 64, liveCanvas?.height ?? 64)
+  );
   const [lightAngle, setLightAngle] = useState(45);
   const lightRef = useRef<THREE.DirectionalLight | null>(null);
   const groupRef = useRef<THREE.Group | null>(null);
-  const rotRef = useRef({ x: 0.42, y: 0.72 });
+  const rotRef = useRef({ x: 0.36, y: 0.65 });
   const dragRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Re-detect default mode & entity rig when texture changes
+  useEffect(() => {
+    setMode(
+      texturePath.includes('/item/')
+        ? 'item'
+        : texturePath.includes('/entity/')
+          ? 'entity'
+          : 'block'
+    );
+    setRigId(detectEntityRig(texturePath, liveCanvas?.width ?? 64, liveCanvas?.height ?? 64));
+  }, [texturePath]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -59,7 +87,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.72);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.78);
     scene.add(ambient);
 
     const dir = new THREE.DirectionalLight(0xffffff, 0.85);
@@ -77,11 +105,55 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
     const disposableTextures: THREE.Texture[] = [];
     const disposableGeometries: THREE.BufferGeometry[] = [];
     const disposableMaterials: THREE.Material[] = [];
+    let builtModelDispose: (() => void) | null = null;
 
     const buildMesh = async () => {
       if (!liveCanvas || disposed) return;
 
       if (mode === 'block') {
+        // Attempt matching real block model JSON first (supports stairs, slabs, fences, torches, etc.)
+        const stem = texturePath
+          .replace(/^assets\/minecraft\/textures\/block\//i, '')
+          .replace(/(_top|_bottom|_side|_front)\.png$/i, '')
+          .replace(/\.png$/i, '');
+        const candidateModelPath = texturePath.includes('/textures/block/')
+          ? `assets/minecraft/models/block/${stem}.json`
+          : null;
+
+        if (candidateModelPath) {
+          const readJson = async (p: string): Promise<MinecraftModelJson | null> => {
+            const bin = await readAssetData(p);
+            if (!bin) return null;
+            try {
+              return JSON.parse(new TextDecoder().decode(bin.data)) as MinecraftModelJson;
+            } catch {
+              return null;
+            }
+          };
+          const modelJson = await readJson(candidateModelPath);
+          if (modelJson && !disposed) {
+            const resolved = await resolveModelChain(candidateModelPath, readJson, modelJson);
+            if (resolved.elements.length > 0 && !disposed) {
+              const overrides = new Map<string, HTMLCanvasElement>([[texturePath, liveCanvas]]);
+              const built = await buildThreeModelGroup(resolved, readAssetData, {
+                liveTextureOverrides: overrides,
+                isDisposed: () => disposed,
+              });
+              if (disposed) {
+                built.dispose();
+                return;
+              }
+              builtModelDispose = built.dispose;
+              built.group.scale.setScalar(1.35);
+              group.add(built.group);
+              return;
+            }
+          }
+        }
+
+        if (disposed) return;
+
+        // Fallback: standard cube with sibling _top/_bottom/_side lookup
         const basePath = texturePath.replace(/(_top|_bottom|_side|_front)\.png$/i, '');
         const isVariant = basePath !== texturePath;
         const topC = isVariant ? await resolveSiblingTexture(`${basePath}_top.png`) : null;
@@ -100,7 +172,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
         if (sideC) disposableTextures.push(sideTex);
 
         const mats = [sideTex, sideTex, topTex, botTex, sideTex, sideTex].map((t) => {
-          const m = new THREE.MeshLambertMaterial({ map: t, transparent: true });
+          const m = new THREE.MeshLambertMaterial({ map: t, transparent: true, alphaTest: 0.1 });
           disposableMaterials.push(m);
           return m;
         });
@@ -111,55 +183,16 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
       } else if (mode === 'entity') {
         const tex = makePixelTexture(liveCanvas);
         disposableTextures.push(tex);
-        const geo = new THREE.BoxGeometry(1.2, 1.6, 0.9);
-        const mat = new THREE.MeshLambertMaterial({ map: tex, transparent: true });
-        disposableGeometries.push(geo);
-        disposableMaterials.push(mat);
-        group.add(new THREE.Mesh(geo, mat));
+        const rig = buildEntityRigGroup(rigId, tex, liveCanvas.width, liveCanvas.height);
+        disposableGeometries.push(...rig.geometries);
+        disposableMaterials.push(...rig.materials);
+        group.add(rig.group);
       } else {
-        // Extruded 3D voxel item from real opaque pixels
-        const iw = Math.min(32, liveCanvas.width);
-        const ih = Math.min(32, liveCanvas.height);
-        const sample = document.createElement('canvas');
-        sample.width = iw;
-        sample.height = ih;
-        const sctx = sample.getContext('2d')!;
-        sctx.imageSmoothingEnabled = false;
-        sctx.drawImage(liveCanvas, 0, 0, iw, ih);
-        const data = sctx.getImageData(0, 0, iw, ih).data;
-
-        const voxSize = 1.6 / Math.max(iw, ih);
-        const boxGeo = new THREE.BoxGeometry(voxSize, voxSize, voxSize);
-        disposableGeometries.push(boxGeo);
-        const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-        disposableMaterials.push(mat);
-
-        let count = 0;
-        for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 20) count++;
-
-        const inst = new THREE.InstancedMesh(boxGeo, mat, Math.max(1, count));
-        const dummy = new THREE.Object3D();
-        const color = new THREE.Color();
-        let idx = 0;
-        for (let y = 0; y < ih; y++) {
-          for (let x = 0; x < iw; x++) {
-            const p = (y * iw + x) * 4;
-            if (data[p + 3] <= 20) continue;
-            dummy.position.set(
-              (x - iw / 2 + 0.5) * voxSize,
-              (ih / 2 - y - 0.5) * voxSize,
-              0
-            );
-            dummy.updateMatrix();
-            inst.setMatrixAt(idx, dummy.matrix);
-            color.setRGB(data[p] / 255, data[p + 1] / 255, data[p + 2] / 255, THREE.SRGBColorSpace);
-            inst.setColorAt(idx, color);
-            idx++;
-          }
-        }
-        inst.instanceMatrix.needsUpdate = true;
-        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-        group.add(inst);
+        const { mesh, geometry, material } = buildExtrudedItemLayer(liveCanvas, 0);
+        mesh.scale.setScalar(1.65);
+        disposableGeometries.push(geometry);
+        disposableMaterials.push(material);
+        group.add(mesh);
       }
     };
 
@@ -189,12 +222,13 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
       disposed = true;
       cancelAnimationFrame(rafId);
       ro.disconnect();
+      builtModelDispose?.();
       disposableTextures.forEach((t) => t.dispose());
       disposableGeometries.forEach((g) => g.dispose());
       disposableMaterials.forEach((m) => m.dispose());
       renderer.dispose();
     };
-  }, [liveCanvas, mode, texturePath, resolveSiblingTexture]);
+  }, [liveCanvas, mode, rigId, texturePath, resolveSiblingTexture, readAssetData]);
 
   useEffect(() => {
     if (!lightRef.current) return;
@@ -203,7 +237,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
   }, [lightAngle]);
 
   return (
-    <div className="h-[230px] shrink-0 flex bg-[var(--bg-panel)] border-t border-[var(--border)]">
+    <div className="h-[245px] shrink-0 flex bg-[var(--bg-panel)] border-t border-[var(--border)]">
       <div
         ref={mountRef}
         onPointerDown={(e) => {
@@ -224,7 +258,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
         }}
         className="flex-1 min-w-0 cursor-grab active:cursor-grabbing bg-[#0e0e10]"
       />
-      <div className="w-[150px] shrink-0 p-3 border-l border-[var(--border)] flex flex-col items-center justify-between gap-2">
+      <div className="w-[172px] shrink-0 p-2.5 border-l border-[var(--border)] flex flex-col items-center justify-between gap-2 overflow-y-auto">
         <div className="flex flex-col gap-1 w-full">
           <span className="inspector-heading">3D Mesh</span>
           {(['block', 'item', 'entity'] as PreviewMeshMode[]).map((m) => (
@@ -238,6 +272,22 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
               {m}
             </ToolButton>
           ))}
+          {mode === 'entity' && (
+            <label className="mt-1 flex flex-col gap-1">
+              <span className="text-[10px] font-mono-tech uppercase text-[var(--text-muted)]">Rig</span>
+              <select
+                value={rigId}
+                onChange={(e) => setRigId(e.target.value as EntityRigId)}
+                className="h-6 px-1 text-[10px] font-mono-tech bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px]"
+              >
+                {ENTITY_RIGS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
         <RotaryDial
           label="Light"
@@ -246,7 +296,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
           max={360}
           defaultValue={45}
           unit="°"
-          size={44}
+          size={40}
           onChange={setLightAngle}
         />
       </div>
