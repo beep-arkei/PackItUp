@@ -1,0 +1,13 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+Thumbs.db
+coverage
+.impeccable/config.local.json
+.impeccable/review
+.impeccable/cache
+.impeccable/tmp
+.env
+.env.*
