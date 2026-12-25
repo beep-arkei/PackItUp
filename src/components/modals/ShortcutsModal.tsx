@@ -5,6 +5,7 @@ import { PixelIcon } from '../ui/PixelIcon';
 
 const SHORTCUTS: { keys: string; action: string; scope: string }[] = [
   { keys: 'Ctrl + S', action: 'Save delta .packitup project', scope: 'Global' },
+  { keys: 'Ctrl + Shift + P', action: 'Push to Game & Live Reload', scope: 'Global' },
   { keys: 'Ctrl + Z', action: 'Undo stroke / layer operation', scope: 'Pixel Art' },
   { keys: 'Ctrl + Y', action: 'Redo stroke / layer operation', scope: 'Pixel Art' },
   { keys: 'Ctrl + V', action: 'Paste clipboard image into texture', scope: 'Texture' },

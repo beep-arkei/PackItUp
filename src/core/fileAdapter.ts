@@ -99,6 +99,61 @@ export async function writePackToResourcePacksDir(
   return `${targetRoot.name}/${safeName}`;
 }
 
+export async function syncDeltaToResourcePacksDir(
+  minecraftDirHandle: FileSystemDirectoryHandle,
+  folderName: string,
+  toWrite: { relativePath: string; data: ArrayBuffer | string }[],
+  toDelete: string[]
+): Promise<{ location: string; writtenCount: number; deletedCount: number }> {
+  const safeName = folderName.replace(/[<>:"/\\|?*]/g, '_').trim() || 'PackItUp_Pack';
+
+  let targetRoot = minecraftDirHandle;
+  if (minecraftDirHandle.name.toLowerCase() !== 'resourcepacks') {
+    targetRoot = await minecraftDirHandle.getDirectoryHandle('resourcepacks', { create: true });
+  }
+
+  const packDir = await targetRoot.getDirectoryHandle(safeName, { create: true });
+
+  let writtenCount = 0;
+  for (const item of toWrite) {
+    const parts = item.relativePath.split('/').filter(Boolean);
+    const fileName = parts.pop();
+    if (!fileName) continue;
+    let current = packDir;
+    for (const part of parts) {
+      current = await current.getDirectoryHandle(part, { create: true });
+    }
+    const fileHandle = await current.getFileHandle(fileName, { create: true });
+    const writable = await fileHandle.createWritable();
+    if (typeof item.data === 'string') {
+      await writable.write(item.data);
+    } else {
+      await writable.write(new Blob([item.data]));
+    }
+    await writable.close();
+    writtenCount++;
+  }
+
+  let deletedCount = 0;
+  for (const rel of toDelete) {
+    const parts = rel.split('/').filter(Boolean);
+    const fileName = parts.pop();
+    if (!fileName) continue;
+    try {
+      let current = packDir;
+      for (const part of parts) {
+        current = await current.getDirectoryHandle(part);
+      }
+      await current.removeEntry(fileName);
+      deletedCount++;
+    } catch {
+      // already absent
+    }
+  }
+
+  return { location: `${targetRoot.name}/${safeName}`, writtenCount, deletedCount };
+}
+
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

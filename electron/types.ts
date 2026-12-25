@@ -25,6 +25,26 @@ export interface NativeExportOptions {
   files: NativeExportFile[];
 }
 
+export interface NativeDeltaSyncOptions {
+  minecraftDir: string;
+  packName: string;
+  toWrite: NativeExportFile[];
+  toDelete: string[];
+}
+
+export interface NativeDeltaSyncResult {
+  location: string;
+  writtenCount: number;
+  deletedCount: number;
+  needsFullSync: boolean;
+}
+
+export interface MinecraftReloadResult {
+  status: 'reloaded' | 'not-running' | 'focus-failed' | 'admin-blocked' | 'unsupported';
+  windowTitle?: string;
+  error?: string;
+}
+
 export interface PackItUpDesktopBridge {
   getEnvironment: () => Promise<NativeEnvironmentInfo>;
   browseMinecraftDir: () => Promise<string | null>;
@@ -33,6 +53,9 @@ export interface PackItUpDesktopBridge {
   savePackItUpDialog: (defaultName: string, bytes: Uint8Array) => Promise<string | null>;
   openPackItUpDialog: () => Promise<{ filePath: string; name: string; data: Uint8Array } | null>;
   exportResourcePack: (opts: NativeExportOptions) => Promise<{ location: string; fileCount: number }>;
+  syncResourcePackDelta: (opts: NativeDeltaSyncOptions) => Promise<NativeDeltaSyncResult>;
+  reloadMinecraftWindow: () => Promise<MinecraftReloadResult>;
+  focusPackItUpWindow: () => Promise<void>;
   openResourcePacksFolder: (minecraftDir: string) => Promise<void>;
   setTitleBarTheme: (bgHex: string, symbolHex: string) => Promise<void>;
 }

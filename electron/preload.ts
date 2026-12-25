@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { NativeExportOptions, PackItUpDesktopBridge } from './types';
+import type { NativeDeltaSyncOptions, NativeExportOptions, PackItUpDesktopBridge } from './types';
 
 const bridge: PackItUpDesktopBridge = {
   getEnvironment: () => ipcRenderer.invoke('packitup:get-env'),
@@ -11,6 +11,10 @@ const bridge: PackItUpDesktopBridge = {
   openPackItUpDialog: () => ipcRenderer.invoke('packitup:open-packitup'),
   exportResourcePack: (opts: NativeExportOptions) =>
     ipcRenderer.invoke('packitup:export-pack', opts),
+  syncResourcePackDelta: (opts: NativeDeltaSyncOptions) =>
+    ipcRenderer.invoke('packitup:sync-delta', opts),
+  reloadMinecraftWindow: () => ipcRenderer.invoke('packitup:reload-minecraft'),
+  focusPackItUpWindow: () => ipcRenderer.invoke('packitup:focus-self'),
   openResourcePacksFolder: (minecraftDir: string) =>
     ipcRenderer.invoke('packitup:open-resourcepacks', minecraftDir),
   setTitleBarTheme: (bgHex: string, symbolHex: string) =>

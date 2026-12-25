@@ -11,6 +11,7 @@ import { RoadmapModal } from './components/modals/RoadmapModal';
 import { CreditsModal } from './components/modals/CreditsModal';
 import { WindowsDownloadModal } from './components/modals/WindowsDownloadModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
+import { LiveReloadGuideModal } from './components/modals/LiveReloadGuideModal';
 import { PixelIcon } from './components/ui/PixelIcon';
 
 const AppContent: React.FC = () => {
@@ -36,6 +37,7 @@ const AppContent: React.FC = () => {
       {activeModal === 'roadmap' && <RoadmapModal />}
       {activeModal === 'credits' && <CreditsModal />}
       {activeModal === 'shortcuts' && <ShortcutsModal />}
+      {activeModal === 'live-reload-guide' && <LiveReloadGuideModal />}
       {!isDesktop && activeModal === 'windows-download' && <WindowsDownloadModal />}
 
       {/* Toast Notifications */}

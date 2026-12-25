@@ -30,9 +30,11 @@ import {
   savePreferences,
   type AssetIndexEntry,
 } from '../core/db';
-import { detectStorageMode, pickMinecraftDirectory, scanDirectoryHandleForJars } from '../core/fileAdapter';
+import { detectStorageMode, pickMinecraftDirectory, scanDirectoryHandleForJars, syncDeltaToResourcePacksDir } from '../core/fileAdapter';
 import { getDesktopBridge, type NativeJarEntry } from '../core/desktopBridge';
-import { loadJarFile, mimeFromPath, readPngDimensions, type LoadProgress, type LoadedPackData } from '../core/jarLoader';
+import { loadJarFile, base64ToArrayBuffer, mimeFromPath, readPngDimensions, type LoadProgress, type LoadedPackData } from '../core/jarLoader';
+import { buildPackMcmeta } from '../core/minecraftVersions';
+import { computeDeltaSyncPlan, loadPushSnapshot, savePushSnapshot } from '../core/deltaSync';
 import { classifyAssetPath } from '../core/assetMeta';
 import { validateAssets } from '../core/validation';
 import { exportMinecraftResourcePack, loadPackItUpDelta, savePackItUpDelta } from '../core/projectArchive';
@@ -45,7 +47,8 @@ export type ModalId =
   | 'roadmap'
   | 'credits'
   | 'windows-download'
-  | 'shortcuts';
+  | 'shortcuts'
+  | 'live-reload-guide';
 
 export interface ToastMessage {
   id: string;
@@ -125,10 +128,13 @@ interface ProjectContextValue {
   resetAssetToVanilla: (paths: string[]) => Promise<void>;
   setAssetStatuses: (paths: string[], status: AssetStatus) => Promise<void>;
 
-  // Archive & Export
+  // Archive, Export & Live Reload
   openPackItUpFile: (file: File) => Promise<void>;
   saveDeltaProject: () => Promise<void>;
   exportResourcePack: () => Promise<void>;
+  pushToGame: (options?: { forceFull?: boolean }) => Promise<void>;
+  pushingToGame: boolean;
+  lastPushSummary: string | null;
   openExternalPackAsProject: (pack: LoadedPackData, mode: 'existing-overwrite' | 'existing-copy', jarId: string | null) => Promise<void>;
 
   // Validation & progress
@@ -183,6 +189,8 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     resolution: null,
   });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [pushingToGame, setPushingToGame] = useState(false);
+  const [lastPushSummary, setLastPushSummary] = useState<string | null>(null);
 
   const undoRedoRef = useRef<{ undo?: () => void; redo?: () => void }>({});
 
@@ -821,17 +829,187 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [activeProject, editsMap, storageMode, minecraftDirHandle, nativeMinecraftPath, pushToast]);
 
-  // Global keyboard shortcut: Ctrl+S to save .packitup delta
+  const pushToGame = useCallback(
+    async (options?: { forceFull?: boolean }) => {
+      if (!activeProject || pushingToGame) return;
+      setPushingToGame(true);
+
+      try {
+        const output = new Map<string, ArrayBuffer | string>();
+        const editedMcmeta = editsMap.get('pack.mcmeta');
+        if (editedMcmeta) {
+          output.set('pack.mcmeta', editedMcmeta.data);
+        } else {
+          output.set('pack.mcmeta', buildPackMcmeta(activeProject));
+        }
+
+        if (activeProject.packIconBase64) {
+          const commaIdx = activeProject.packIconBase64.indexOf(',');
+          const b64 =
+            commaIdx >= 0
+              ? activeProject.packIconBase64.slice(commaIdx + 1)
+              : activeProject.packIconBase64;
+          output.set('pack.png', base64ToArrayBuffer(b64));
+        }
+
+        for (const [p, entry] of editsMap.entries()) {
+          if (p === 'pack.mcmeta' || p === 'pack.png') continue;
+          output.set(p.replace(/^\/+/, ''), entry.data);
+        }
+
+        const safeName =
+          activeProject.name.replace(/[<>:"/\\|?*]/g, '_').trim() || 'PackItUp_Pack';
+        const prevSnap = options?.forceFull ? {} : loadPushSnapshot(activeProject.id, safeName);
+        let plan = computeDeltaSyncPlan(output, prevSnap, Boolean(options?.forceFull));
+
+        const bridge = getDesktopBridge();
+
+        // 1. Native Windows Desktop Mode (uncompressed delta sync + optional Win32 F3 + T reload)
+        if (storageMode === 'native-windows' && bridge) {
+          let mcDir = nativeMinecraftPath;
+          if (!mcDir || !nativeMinecraftExists) {
+            const picked = await bridge.browseMinecraftDir();
+            if (!picked) {
+              setPushingToGame(false);
+              return;
+            }
+            mcDir = picked;
+            setNativeMinecraftPath(picked);
+            setNativeMinecraftExists(true);
+            const found = await bridge.scanVersionJars(picked);
+            setNativeDetectedJars(found);
+          }
+
+          let syncRes = await bridge.syncResourcePackDelta({
+            minecraftDir: mcDir,
+            packName: safeName,
+            toWrite: plan.toWrite.map((f) => ({
+              relativePath: f.relativePath,
+              data: typeof f.data === 'string' ? f.data : new Uint8Array(f.data),
+            })),
+            toDelete: plan.toDelete,
+          });
+
+          if (syncRes.needsFullSync) {
+            plan = computeDeltaSyncPlan(output, {}, true);
+            syncRes = await bridge.syncResourcePackDelta({
+              minecraftDir: mcDir,
+              packName: safeName,
+              toWrite: plan.toWrite.map((f) => ({
+                relativePath: f.relativePath,
+                data: typeof f.data === 'string' ? f.data : new Uint8Array(f.data),
+              })),
+              toDelete: [],
+            });
+          }
+
+          savePushSnapshot(activeProject.id, safeName, plan.nextSnapshot);
+          const changedTotal = syncRes.writtenCount + syncRes.deletedCount;
+          const fileWord = changedTotal === 1 ? 'file' : 'files';
+
+          if (preferences.pushMode === 'silent') {
+            const msg = `Synced ${changedTotal} ${fileWord} to resourcepacks/ (silent)`;
+            setLastPushSummary(msg);
+            pushToast(msg, 'success');
+            return;
+          }
+
+          pushToast(`Pushed ${changedTotal} ${fileWord} · Reloading Minecraft...`, 'info');
+          const reloadRes = await bridge.reloadMinecraftWindow();
+
+          if (reloadRes.status === 'reloaded') {
+            const msg = `Pushed ${changedTotal} ${fileWord} · Reloaded Minecraft`;
+            setLastPushSummary(msg);
+            pushToast(msg, 'success');
+            if (preferences.pushReturnFocus) {
+              setTimeout(() => {
+                void bridge.focusPackItUpWindow();
+              }, 250);
+            }
+          } else if (reloadRes.status === 'not-running') {
+            const msg = `Synced ${changedTotal} ${fileWord} (Minecraft not running)`;
+            setLastPushSummary(msg);
+            pushToast(msg, 'info');
+          } else if (reloadRes.status === 'admin-blocked') {
+            const msg = 'Files synced — press F3 + T in Minecraft (Admin window detected)';
+            setLastPushSummary(msg);
+            pushToast(msg, 'warning');
+          } else {
+            const msg = `Synced ${changedTotal} ${fileWord} — focus Minecraft and press F3 + T`;
+            setLastPushSummary(msg);
+            pushToast(msg, 'warning');
+          }
+          return;
+        }
+
+        // 2. Chromium Direct Sync Mode (browser folder sync, manual F3 + T)
+        if (storageMode === 'chromium-fsa') {
+          let handle = minecraftDirHandle;
+          if (!handle) {
+            handle = await pickMinecraftDirectory();
+            if (!handle) {
+              setPushingToGame(false);
+              return;
+            }
+            setMinecraftDirHandle(handle);
+          }
+          const syncRes = await syncDeltaToResourcePacksDir(
+            handle,
+            safeName,
+            plan.toWrite,
+            plan.toDelete
+          );
+          savePushSnapshot(activeProject.id, safeName, plan.nextSnapshot);
+          const changedTotal = syncRes.writtenCount + syncRes.deletedCount;
+          const fileWord = changedTotal === 1 ? 'file' : 'files';
+          const msg = `Synced ${changedTotal} ${fileWord} — press F3 + T in Minecraft`;
+          setLastPushSummary(msg);
+          pushToast(`${msg} (auto-reload requires Windows .exe)`, 'success');
+          return;
+        }
+
+        // 3. Universal / Firefox fallback
+        pushToast(
+          'Direct folder sync requires Chromium or the Windows .exe. Use Export Resource Pack to download a .zip.',
+          'warning'
+        );
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Push to Game failed', 'error');
+      } finally {
+        setPushingToGame(false);
+      }
+    },
+    [
+      activeProject,
+      pushingToGame,
+      editsMap,
+      storageMode,
+      nativeMinecraftPath,
+      nativeMinecraftExists,
+      minecraftDirHandle,
+      preferences.pushMode,
+      preferences.pushReturnFocus,
+      pushToast,
+    ]
+  );
+
+  // Global keyboard shortcuts: Ctrl+S (save .packitup delta), Ctrl+Shift+P (push to game)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && screen === 'workspace' && activeProject) {
+      if (screen !== 'workspace' || !activeProject) return;
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        void pushToGame();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void saveDeltaProject();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, activeProject, saveDeltaProject]);
+  }, [screen, activeProject, saveDeltaProject, pushToGame]);
 
   const registerUndoRedo = useCallback((handlers: { undo?: () => void; redo?: () => void }) => {
     undoRedoRef.current = handlers;
@@ -903,6 +1081,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         openPackItUpFile,
         saveDeltaProject,
         exportResourcePack,
+        pushToGame,
+        pushingToGame,
+        lastPushSummary,
         openExternalPackAsProject,
         issues,
         progressStats,

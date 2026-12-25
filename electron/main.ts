@@ -3,7 +3,14 @@ import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { NativeEnvironmentInfo, NativeExportOptions, NativeJarEntry } from './types';
+import type {
+  NativeDeltaSyncOptions,
+  NativeDeltaSyncResult,
+  NativeEnvironmentInfo,
+  NativeExportOptions,
+  NativeJarEntry,
+} from './types';
+import { reloadMinecraftWindow } from './minecraftReload';
 
 const isDev = process.argv.includes('--dev') || process.env.PACKITUP_DEV === '1';
 
@@ -220,6 +227,78 @@ function registerIpcHandlers(): void {
     }
 
     return { location: packDir, fileCount: opts.files.length };
+  });
+
+  ipcMain.handle('packitup:sync-delta', async (_evt, opts: NativeDeltaSyncOptions): Promise<NativeDeltaSyncResult> => {
+    const safeName = opts.packName.replace(/[<>:"/\\|?*]/g, '_').trim() || 'PackItUp_Pack';
+    const baseDir =
+      path.basename(opts.minecraftDir).toLowerCase() === 'resourcepacks'
+        ? opts.minecraftDir
+        : path.join(opts.minecraftDir, 'resourcepacks');
+    const packDir = path.join(baseDir, safeName);
+    const resolvedPackDir = path.resolve(packDir);
+
+    const mcmetaExists = existsSync(path.join(packDir, 'pack.mcmeta'));
+    const includesMcmeta = opts.toWrite.some(
+      (f) => f.relativePath.replace(/^[/\\]+/, '').toLowerCase() === 'pack.mcmeta'
+    );
+
+    if (!mcmetaExists && !includesMcmeta) {
+      return {
+        location: packDir,
+        writtenCount: 0,
+        deletedCount: 0,
+        needsFullSync: true,
+      };
+    }
+
+    await fs.mkdir(packDir, { recursive: true });
+
+    let writtenCount = 0;
+    for (const file of opts.toWrite) {
+      const normalizedRel = file.relativePath.replace(/^[/\\]+/, '');
+      const fullPath = path.resolve(packDir, normalizedRel);
+      if (!fullPath.startsWith(resolvedPackDir + path.sep)) continue;
+      await fs.mkdir(path.dirname(fullPath), { recursive: true });
+      if (typeof file.data === 'string') {
+        await fs.writeFile(fullPath, file.data, 'utf8');
+      } else {
+        await fs.writeFile(fullPath, Buffer.from(file.data));
+      }
+      writtenCount++;
+    }
+
+    let deletedCount = 0;
+    for (const rel of opts.toDelete) {
+      const normalizedRel = rel.replace(/^[/\\]+/, '');
+      const fullPath = path.resolve(packDir, normalizedRel);
+      if (!fullPath.startsWith(resolvedPackDir + path.sep)) continue;
+      try {
+        await fs.unlink(fullPath);
+        deletedCount++;
+      } catch {
+        // already removed
+      }
+    }
+
+    return {
+      location: packDir,
+      writtenCount,
+      deletedCount,
+      needsFullSync: false,
+    };
+  });
+
+  ipcMain.handle('packitup:reload-minecraft', async () => {
+    return reloadMinecraftWindow();
+  });
+
+  ipcMain.handle('packitup:focus-self', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
   });
 
   ipcMain.handle('packitup:open-resourcepacks', async (_evt, minecraftDir: string) => {

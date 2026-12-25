@@ -11,7 +11,7 @@ await Promise.all([
     platform: 'node',
     format: 'cjs',
     target: 'node20',
-    external: ['electron'],
+    external: ['electron', 'koffi'],
     sourcemap: false,
   }),
   build({
@@ -21,7 +21,7 @@ await Promise.all([
     platform: 'node',
     format: 'cjs',
     target: 'node20',
-    external: ['electron'],
+    external: ['electron', 'koffi'],
     sourcemap: false,
   }),
 ]);

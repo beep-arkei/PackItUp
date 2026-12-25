@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "jszip": "^3.10.1",
+    "koffi": "^2.10.2",
     "pixelarticons": "^1.8.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -49,6 +50,9 @@
       "dist/**/*",
       "dist-electron/**/*",
       "package.json"
+    ],
+    "asarUnpack": [
+      "**/node_modules/koffi/**"
     ],
     "win": {
       "icon": "build/icon.ico",

@@ -114,6 +114,8 @@ export interface PreferencesState {
   treeTagOrder: TreeTagKey[];
   gridSize: number;
   dismissedOggBanner: boolean;
+  pushMode: 'auto-reload' | 'silent';
+  pushReturnFocus: boolean;
 }
 
 export interface StatusBarTelemetry {
@@ -151,6 +153,8 @@ export const DEFAULT_PREFERENCES: PreferencesState = {
   treeTagOrder: ['mediaType', 'domain', 'subject', 'variant'],
   gridSize: 64,
   dismissedOggBanner: false,
+  pushMode: 'auto-reload',
+  pushReturnFocus: false,
 };
 
 export const RESOLUTION_OPTIONS = [16, 32, 64, 128, 256, 512];

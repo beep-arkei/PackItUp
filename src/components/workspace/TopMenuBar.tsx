@@ -20,6 +20,9 @@ export const TopMenuBar: React.FC = () => {
     progressStats,
     saveDeltaProject,
     exportResourcePack,
+    pushToGame,
+    pushingToGame,
+    lastPushSummary,
     openPackItUpFile,
     openPackItUpNative,
     openResourcePacksInExplorer,
@@ -41,6 +44,7 @@ export const TopMenuBar: React.FC = () => {
   } = useProject();
 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [pushMenuOpen, setPushMenuOpen] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
   const jarInputRef = useRef<HTMLInputElement>(null);
   const packitupInputRef = useRef<HTMLInputElement>(null);
@@ -50,6 +54,7 @@ export const TopMenuBar: React.FC = () => {
     const close = (e: MouseEvent) => {
       if (barRef.current && !barRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
+        setPushMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', close);
@@ -66,6 +71,7 @@ export const TopMenuBar: React.FC = () => {
       { label: 'Open Pack (.zip)...', action: () => zipPackInputRef.current?.click() },
       { divider: true },
       { label: 'Save .packitup (Delta)', shortcut: 'Ctrl+S', action: () => void saveDeltaProject(), disabled: !activeProject },
+      { label: 'Push to Game', shortcut: 'Ctrl+Shift+P', action: () => void pushToGame(), disabled: !activeProject },
       { label: 'Export Resource Pack', action: () => void exportResourcePack(), disabled: !activeProject },
       ...(isDesktop
         ? [
@@ -129,6 +135,7 @@ export const TopMenuBar: React.FC = () => {
       ...(!isDesktop
         ? [{ label: 'Download Windows App (.exe)...', action: () => setActiveModal('windows-download') }, { divider: true }]
         : []),
+      { label: 'Live Reload Guide...', action: () => setActiveModal('live-reload-guide') },
       { label: 'Keyboard Shortcuts...', action: () => setActiveModal('shortcuts') },
       { label: 'Roadmap...', action: () => setActiveModal('roadmap') },
       { label: 'Credits...', action: () => setActiveModal('credits') },
@@ -245,14 +252,144 @@ export const TopMenuBar: React.FC = () => {
         ))}
       </div>
 
-      {/* Right Project Name & Overall Progress */}
+      {/* Right Push to Game Split Button + Progress */}
       {activeProject && (
-        <div className="flex items-center gap-3 pr-2">
-          <span className="text-[11px] text-[var(--text-secondary)] truncate max-w-[180px]">
+        <div className="app-no-drag flex items-center gap-2 pr-1">
+          {/* Push to Game Split Button + ? Infographic Trigger */}
+          <div className="relative flex items-center">
+            <button
+              type="button"
+              disabled={pushingToGame}
+              onClick={() => void pushToGame()}
+              title={
+                lastPushSummary ??
+                (isDesktop
+                  ? 'Delta sync to resourcepacks/ and reload Minecraft (Ctrl+Shift+P)'
+                  : 'Sync to resourcepacks/ folder (auto F3+T reload requires Windows .exe)')
+              }
+              className="h-5 px-2 flex items-center gap-1 text-[10px] font-medium bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] border border-[var(--accent)] rounded-l-[2px] btn-bevel cursor-pointer disabled:opacity-60"
+            >
+              <span>{pushingToGame ? 'Pushing...' : 'Push to Game'}</span>
+              <span className="hidden lg:inline font-mono-tech text-[9px] opacity-80">
+                Ctrl+Shift+P
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setPushMenuOpen((v) => !v);
+              }}
+              title="Push & Live Reload Settings"
+              className="h-5 w-4 flex items-center justify-center text-[10px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] border border-l-black/25 border-[var(--accent)] rounded-r-[2px] btn-bevel cursor-pointer"
+            >
+              ▾
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPushMenuOpen(false);
+                setActiveModal('live-reload-guide');
+              }}
+              title="How to Use Live Reload"
+              className="ml-1 h-5 w-5 flex items-center justify-center font-mono-tech text-[10px] font-semibold bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[2px] cursor-pointer"
+            >
+              ?
+            </button>
+
+            {pushMenuOpen && (
+              <div className="absolute right-0 top-full mt-0.5 w-[260px] py-1.5 bg-[var(--bg-elevated)] border border-[var(--border-strong)] rounded-[2px] z-50 text-[11px]">
+                <div className="px-3 py-1 font-mono-tech text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
+                  Push Mode
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updatePreferences({ pushMode: 'auto-reload' });
+                    setPushMenuOpen(false);
+                  }}
+                  className="w-full h-7 px-3 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent-muted)] hover:text-[var(--accent)] cursor-pointer"
+                >
+                  <span className="w-3 font-mono-tech text-[10px]">
+                    {preferences.pushMode === 'auto-reload' ? '×' : ''}
+                  </span>
+                  Vanilla Auto-Reload (F3 + T)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updatePreferences({ pushMode: 'silent' });
+                    setPushMenuOpen(false);
+                  }}
+                  className="w-full h-7 px-3 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent-muted)] hover:text-[var(--accent)] cursor-pointer"
+                >
+                  <span className="w-3 font-mono-tech text-[10px]">
+                    {preferences.pushMode === 'silent' ? '×' : ''}
+                  </span>
+                  Silent Folder Sync Only
+                </button>
+
+                <div className="my-1 h-px bg-[var(--border)]" />
+                <div className="px-3 py-1 font-mono-tech text-[9px] uppercase tracking-wider text-[var(--text-muted)]">
+                  Focus Behavior
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updatePreferences({ pushReturnFocus: false })}
+                  className="w-full h-7 px-3 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent-muted)] hover:text-[var(--accent)] cursor-pointer"
+                >
+                  <span className="w-3 font-mono-tech text-[10px]">
+                    {!preferences.pushReturnFocus ? '×' : ''}
+                  </span>
+                  Keep Minecraft Focused
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updatePreferences({ pushReturnFocus: true })}
+                  className="w-full h-7 px-3 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent-muted)] hover:text-[var(--accent)] cursor-pointer"
+                >
+                  <span className="w-3 font-mono-tech text-[10px]">
+                    {preferences.pushReturnFocus ? '×' : ''}
+                  </span>
+                  Return Focus to PackItUp
+                </button>
+
+                {!isDesktop && (
+                  <div className="mx-2 my-1.5 px-2 py-1.5 bg-[var(--bg-canvas)] border border-[var(--border)] text-[10px] text-[var(--text-muted)] leading-snug">
+                    Automatic <span className="font-mono-tech text-[var(--accent)]">F3 + T</span> reloading requires the Windows <span className="font-mono-tech">.exe</span> app.
+                  </div>
+                )}
+
+                <div className="my-1 h-px bg-[var(--border)]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPushMenuOpen(false);
+                    void pushToGame({ forceFull: true });
+                  }}
+                  className="w-full h-7 px-3 text-left text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Force Full Re-Sync
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPushMenuOpen(false);
+                    setActiveModal('live-reload-guide');
+                  }}
+                  className="w-full h-7 px-3 text-left text-[var(--accent)] hover:bg-[var(--accent-muted)] cursor-pointer"
+                >
+                  How to Use Live Reload...
+                </button>
+              </div>
+            )}
+          </div>
+
+          <span className="text-[11px] text-[var(--text-secondary)] truncate max-w-[130px] hidden xl:inline">
             {activeProject.name}
           </span>
           <div className="flex items-center gap-1.5" title={`${progressStats.completed} completed, ${progressStats.wip} WIP, ${progressStats.ignored} ignored`}>
-            <div className="w-24 h-2 bg-[var(--bg-canvas)] border border-[var(--border)] overflow-hidden flex">
+            <div className="w-20 h-2 bg-[var(--bg-canvas)] border border-[var(--border)] overflow-hidden flex">
               <div
                 className="h-full bg-[var(--status-completed)] transition-[width] duration-150"
                 style={{ width: `${(progressStats.completed / Math.max(1, progressStats.total)) * 100}%` }}
@@ -262,7 +399,7 @@ export const TopMenuBar: React.FC = () => {
                 style={{ width: `${(progressStats.wip / Math.max(1, progressStats.total)) * 100}%` }}
               />
             </div>
-            <span className="font-mono-tech text-[10px] text-[var(--text-muted)] w-8 text-right">
+            <span className="font-mono-tech text-[10px] text-[var(--text-muted)] w-7 text-right">
               {progressStats.percent}%
             </span>
           </div>
