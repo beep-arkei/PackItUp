@@ -74,7 +74,11 @@ export type PixelIconName =
   | 'drag'
   | 'clipboard'
   | 'link'
-  | 'sparkles';
+  | 'sparkles'
+  | 'mic'
+  | 'stop'
+  | 'pixelize'
+  | 'waveform';
 
 interface PixelRect {
   x: number;
@@ -632,6 +636,34 @@ const ICON_RECTS: Record<PixelIconName, PixelRect[]> = {
     { x: 10, y: 7, w: 4, h: 2 },
     { x: 11, y: 2, w: 2, h: 2 },
     { x: 3, y: 12, w: 2, h: 2 },
+  ],
+  mic: [
+    { x: 6, y: 1, w: 4, h: 8 },
+    { x: 5, y: 2, w: 6, h: 6 },
+    { x: 3, y: 6, w: 1, h: 3 },
+    { x: 12, y: 6, w: 1, h: 3 },
+    { x: 4, y: 9, w: 8, h: 1 },
+    { x: 7, y: 10, w: 2, h: 3 },
+    { x: 5, y: 13, w: 6, h: 2 },
+  ],
+  stop: [{ x: 3, y: 3, w: 10, h: 10 }],
+  pixelize: [
+    { x: 2, y: 2, w: 4, h: 4 },
+    { x: 8, y: 2, w: 3, h: 3 },
+    { x: 12, y: 2, w: 2, h: 2 },
+    { x: 2, y: 8, w: 3, h: 3 },
+    { x: 7, y: 7, w: 3, h: 3 },
+    { x: 11, y: 7, w: 3, h: 3 },
+    { x: 2, y: 12, w: 2, h: 2 },
+    { x: 6, y: 11, w: 3, h: 3 },
+    { x: 11, y: 11, w: 3, h: 3 },
+  ],
+  waveform: [
+    { x: 1, y: 7, w: 2, h: 2 },
+    { x: 4, y: 4, w: 2, h: 8 },
+    { x: 7, y: 2, w: 2, h: 12 },
+    { x: 10, y: 5, w: 2, h: 6 },
+    { x: 13, y: 7, w: 2, h: 2 },
   ],
 };
 

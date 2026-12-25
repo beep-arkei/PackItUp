@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useProject } from '../../../state/ProjectContext';
 import type { AssetStatus } from '../../../core/types';
-import { PixelArtCanvas } from './PixelArtCanvas';
+import { PixelArtCanvas, type PixelArtCanvasHandle } from './PixelArtCanvas';
 import { ColorGradingPanel, canvasToPngBuffer } from './ColorGradingPanel';
 import { McmetaTimeline } from './McmetaTimeline';
 import { Texture3DPreview } from './Texture3DPreview';
+import { PixelizeModal } from './PixelizeModal';
+import { computeRecommendedDimensions } from '../../../core/pixelize';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { EmptyState } from '../../ui/EmptyState';
@@ -36,6 +38,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     activeProject,
     assets,
     readAssetData,
+    readVanillaAssetData,
     saveAssetEdit,
     resetAssetToVanilla,
     setAssetStatuses,
@@ -49,23 +52,62 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   const [loading, setLoading] = useState(true);
   const [imageData, setImageData] = useState<ImageData | null>(null);
   const [dims, setDims] = useState({ width: 16, height: 16 });
+  const [vanillaDims, setVanillaDims] = useState<{ width: number; height: number } | null>(null);
   const [mcmetaRaw, setMcmetaRaw] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
 
+  // Pixelize modal state
+  const [pixelizeState, setPixelizeState] = useState<{
+    sourceCanvas: HTMLCanvasElement;
+    isFromImport: boolean;
+  } | null>(null);
+
+  const pixelCanvasRef = useRef<PixelArtCanvasHandle | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [liveCanvasSnapshot, setLiveCanvasSnapshot] = useState<HTMLCanvasElement | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const assetEntry = assets.find((a) => a.path === path);
 
+  const applyRawCanvas = useCallback((canvas: HTMLCanvasElement, notice?: string) => {
+    setDims({ width: canvas.width, height: canvas.height });
+    setImageData(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height));
+    liveCanvasRef.current = canvas;
+    setLiveCanvasSnapshot(canvas);
+    if (notice) pushToast(notice, 'info');
+  }, [pushToast]);
+
+  const handleIncomingCanvas = useCallback(
+    (canvas: HTMLCanvasElement, sourceLabel: string) => {
+      const packRes = activeProject?.targetResolution ?? 16;
+      const expected = computeRecommendedDimensions(vanillaDims, dims, packRes);
+      if (canvas.width !== expected.width || canvas.height !== expected.height) {
+        setPixelizeState({ sourceCanvas: canvas, isFromImport: true });
+      } else {
+        applyRawCanvas(canvas, `Imported ${sourceLabel}. Click Save Edit to store.`);
+      }
+    },
+    [activeProject?.targetResolution, vanillaDims, dims, applyRawCanvas]
+  );
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setMissing(false);
+    setPixelizeState(null);
 
-    void Promise.all([readAssetData(path), readAssetData(`${path}.mcmeta`)]).then(
-      async ([bin, mcmetaBin]) => {
+    void Promise.all([
+      readAssetData(path),
+      readAssetData(`${path}.mcmeta`),
+      readVanillaAssetData(path),
+    ]).then(
+      async ([bin, mcmetaBin, vanillaBin]) => {
         if (cancelled) return;
+        if (vanillaBin?.width && vanillaBin?.height) {
+          setVanillaDims({ width: vanillaBin.width, height: vanillaBin.height });
+        } else {
+          setVanillaDims(null);
+        }
         if (!bin) {
           setMissing(true);
           setImageData(null);
@@ -78,6 +120,9 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           const ctx = canvas.getContext('2d')!;
           setDims({ width: canvas.width, height: canvas.height });
           setImageData(ctx.getImageData(0, 0, canvas.width, canvas.height));
+          if (!vanillaBin?.width && !vanillaBin?.height) {
+            setVanillaDims({ width: canvas.width, height: canvas.height });
+          }
           liveCanvasRef.current = canvas;
           setLiveCanvasSnapshot(canvas);
           if (mcmetaBin) {
@@ -96,7 +141,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     return () => {
       cancelled = true;
     };
-  }, [path, readAssetData]);
+  }, [path, readAssetData, readVanillaAssetData]);
 
   // Clipboard paste (Ctrl+V) image import
   useEffect(() => {
@@ -109,18 +154,14 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           if (!blob) continue;
           const buf = await blob.arrayBuffer();
           const canvas = await decodeImageBufferToCanvas(buf, blob.type);
-          setDims({ width: canvas.width, height: canvas.height });
-          setImageData(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height));
-          liveCanvasRef.current = canvas;
-          setLiveCanvasSnapshot(canvas);
-          pushToast('Pasted image from clipboard. Click Save Edit to persist.', 'info');
+          handleIncomingCanvas(canvas, 'clipboard image');
           break;
         }
       }
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [pushToast]);
+  }, [handleIncomingCanvas]);
 
   const handleCompositeChange = useCallback((canvas: HTMLCanvasElement) => {
     liveCanvasRef.current = canvas;
@@ -142,11 +183,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     if (!file) return;
     const buf = await file.arrayBuffer();
     const canvas = await decodeImageBufferToCanvas(buf, file.type || 'image/png');
-    setDims({ width: canvas.width, height: canvas.height });
-    setImageData(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height));
-    liveCanvasRef.current = canvas;
-    setLiveCanvasSnapshot(canvas);
-    pushToast(`Imported ${file.name}. Click Save Edit to store.`, 'info');
+    handleIncomingCanvas(canvas, file.name);
   };
 
   const handleImportUrl = async () => {
@@ -157,14 +194,16 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = await res.arrayBuffer();
       const canvas = await decodeImageBufferToCanvas(buf, res.headers.get('content-type') || 'image/png');
-      setDims({ width: canvas.width, height: canvas.height });
-      setImageData(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height));
-      liveCanvasRef.current = canvas;
-      setLiveCanvasSnapshot(canvas);
-      pushToast('Imported image from URL.', 'info');
+      handleIncomingCanvas(canvas, 'URL image');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to fetch image URL', 'error');
     }
+  };
+
+  const openPixelizeForCurrent = () => {
+    const src = pixelCanvasRef.current?.getActiveLayerCanvas() ?? liveCanvasRef.current;
+    if (!src) return;
+    setPixelizeState({ sourceCanvas: src, isFromImport: false });
   };
 
   const resolveSiblingTexture = useCallback(
@@ -238,6 +277,14 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           <span className="w-px h-4 bg-[var(--border)] mx-1" />
           <ToolButton
             size="xs"
+            title="Convert image or layer into crisp Minecraft pixel art"
+            onClick={openPixelizeForCurrent}
+          >
+            <PixelIcon name="pixelize" size={16} />
+            Pixelize
+          </ToolButton>
+          <ToolButton
+            size="xs"
             active={show3D}
             onClick={() => {
               if (liveCanvasRef.current) setLiveCanvasSnapshot(liveCanvasRef.current);
@@ -286,6 +333,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
       <div className="flex-1 min-h-0 flex flex-col">
         {mode === 'pixel' && (
           <PixelArtCanvas
+            ref={pixelCanvasRef}
             width={dims.width}
             height={dims.height}
             initialImageData={imageData}
@@ -334,6 +382,47 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           />
         )}
       </div>
+
+      {pixelizeState && (
+        <PixelizeModal
+          sourceCanvas={pixelizeState.sourceCanvas}
+          vanillaDims={vanillaDims}
+          currentDims={dims}
+          packResolution={activeProject.targetResolution}
+          isFromImport={pixelizeState.isFromImport}
+          onClose={() => setPixelizeState(null)}
+          onImportRaw={() => {
+            applyRawCanvas(pixelizeState.sourceCanvas, 'Imported raw image. Click Save Edit to store.');
+            setPixelizeState(null);
+          }}
+          onReplace={(imgData) => {
+            if (imgData.width === dims.width && imgData.height === dims.height && pixelCanvasRef.current && mode === 'pixel') {
+              pixelCanvasRef.current.replaceAllWithUndo(imgData);
+              pushToast('Replaced texture with pixelized result (Ctrl+Z to undo).', 'success');
+            } else {
+              const c = document.createElement('canvas');
+              c.width = imgData.width;
+              c.height = imgData.height;
+              c.getContext('2d')!.putImageData(imgData, 0, 0);
+              applyRawCanvas(c, `Pixelized to ${imgData.width}×${imgData.height}. Click Save Edit to store.`);
+            }
+            setPixelizeState(null);
+          }}
+          onAddAsLayer={(imgData) => {
+            if (pixelCanvasRef.current && mode === 'pixel') {
+              pixelCanvasRef.current.addLayerWithUndo(imgData, 'Pixelized');
+              pushToast('Added pixelized image as new layer (Ctrl+Z to undo).', 'success');
+            } else {
+              const c = document.createElement('canvas');
+              c.width = imgData.width;
+              c.height = imgData.height;
+              c.getContext('2d')!.putImageData(imgData, 0, 0);
+              applyRawCanvas(c, `Pixelized to ${imgData.width}×${imgData.height}.`);
+            }
+            setPixelizeState(null);
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { PrecisionSlider } from '../../ui/PrecisionSlider';
@@ -11,6 +11,12 @@ export interface PixelLayer {
   visible: boolean;
   opacity: number; // 0..100
   data: Uint8ClampedArray;
+}
+
+export interface PixelArtCanvasHandle {
+  replaceAllWithUndo: (imgData: ImageData) => void;
+  addLayerWithUndo: (imgData: ImageData, name?: string) => void;
+  getActiveLayerCanvas: () => HTMLCanvasElement | null;
 }
 
 interface PixelArtCanvasProps {
@@ -88,14 +94,14 @@ function compositeLayersToCanvas(layers: PixelLayer[], width: number, height: nu
   return out;
 }
 
-export const PixelArtCanvas: React.FC<PixelArtCanvasProps> = ({
+export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasProps>(({
   width,
   height,
   initialImageData,
   onCompositeChange,
   onTelemetry,
   onRegisterUndoRedo,
-}) => {
+}, ref) => {
   const [layers, setLayers] = useState<PixelLayer[]>(() => [
     {
       id: 'layer_base',
@@ -236,6 +242,60 @@ export const PixelArtCanvas: React.FC<PixelArtCanvasProps> = ({
     onRegisterUndoRedo({ undo, redo });
     return () => onRegisterUndoRedo({});
   }, [undo, redo, onRegisterUndoRedo]);
+
+  // Expose imperative actions for PixelizeModal with full 50-step Undo/Redo support
+  useImperativeHandle(
+    ref,
+    () => ({
+      replaceAllWithUndo: (imgData: ImageData) => {
+        pushUndo();
+        const id = `layer_base_${Date.now()}`;
+        setLayers([
+          {
+            id,
+            name: 'Base',
+            visible: true,
+            opacity: 100,
+            data: new Uint8ClampedArray(imgData.data),
+          },
+        ]);
+        setActiveLayerId(id);
+      },
+      addLayerWithUndo: (imgData: ImageData, name = 'Pixelized') => {
+        pushUndo();
+        let data = new Uint8ClampedArray(width * height * 4);
+        if (imgData.width === width && imgData.height === height) {
+          data = new Uint8ClampedArray(imgData.data);
+        } else {
+          // Resample cleanly into canvas dimensions via nearest-neighbor
+          const srcCanvas = document.createElement('canvas');
+          srcCanvas.width = imgData.width;
+          srcCanvas.height = imgData.height;
+          srcCanvas.getContext('2d')!.putImageData(imgData, 0, 0);
+          const dstCanvas = document.createElement('canvas');
+          dstCanvas.width = width;
+          dstCanvas.height = height;
+          const dctx = dstCanvas.getContext('2d')!;
+          dctx.imageSmoothingEnabled = false;
+          dctx.drawImage(srcCanvas, 0, 0, width, height);
+          data = new Uint8ClampedArray(dctx.getImageData(0, 0, width, height).data);
+        }
+        const id = `layer_pix_${Date.now()}`;
+        setLayers((prev) => [...prev, { id, name, visible: true, opacity: 100, data }]);
+        setActiveLayerId(id);
+      },
+      getActiveLayerCanvas: () => {
+        const active = layers.find((l) => l.id === activeLayerId) ?? layers[0];
+        if (!active) return null;
+        const c = document.createElement('canvas');
+        c.width = width;
+        c.height = height;
+        c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(active.data), width, height), 0, 0);
+        return c;
+      },
+    }),
+    [layers, activeLayerId, width, height, pushUndo]
+  );
 
   // Keyboard shortcuts (Ctrl+Z / Ctrl+Y)
   useEffect(() => {
@@ -928,4 +988,6 @@ export const PixelArtCanvas: React.FC<PixelArtCanvasProps> = ({
       </aside>
     </div>
   );
-};
+});
+
+PixelArtCanvas.displayName = 'PixelArtCanvas';
