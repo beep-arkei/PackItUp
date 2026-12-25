@@ -14,11 +14,14 @@ interface MenuItem {
 
 export const TopMenuBar: React.FC = () => {
   const {
+    isDesktop,
     activeProject,
     progressStats,
     saveDeltaProject,
     exportResourcePack,
     openPackItUpFile,
+    openPackItUpNative,
+    openResourcePacksInExplorer,
     openExternalPackAsProject,
     closeToLauncher,
     setActiveModal,
@@ -55,11 +58,17 @@ export const TopMenuBar: React.FC = () => {
   const menus: Record<string, MenuItem[]> = {
     File: [
       { label: 'New Resource Pack...', action: () => setActiveModal('new-wizard') },
-      { label: 'Open .packitup...', action: () => packitupInputRef.current?.click() },
+      {
+        label: 'Open .packitup...',
+        action: () => (isDesktop ? void openPackItUpNative() : packitupInputRef.current?.click()),
+      },
       { label: 'Open Pack (.zip)...', action: () => zipPackInputRef.current?.click() },
       { divider: true },
       { label: 'Save .packitup (Delta)', shortcut: 'Ctrl+S', action: () => void saveDeltaProject(), disabled: !activeProject },
       { label: 'Export Resource Pack', action: () => void exportResourcePack(), disabled: !activeProject },
+      ...(isDesktop
+        ? [{ label: 'Open resourcepacks Folder', action: () => void openResourcePacksInExplorer() }]
+        : [{ label: 'Windows App (.exe)...', action: () => setActiveModal('windows-download') }]),
       { divider: true },
       { label: 'Close to Launcher', action: closeToLauncher },
     ],
@@ -109,14 +118,21 @@ export const TopMenuBar: React.FC = () => {
     Preferences: [
       { label: 'Themes & Accent Color...', action: () => setActiveModal('preferences') },
     ],
-    Roadmap: [{ label: 'View Planned Milestones...', action: () => setActiveModal('roadmap') }],
-    Credits: [{ label: 'About PackItUp...', action: () => setActiveModal('credits') }],
+    Help: [
+      ...(!isDesktop
+        ? [{ label: 'Download Windows App (.exe)...', action: () => setActiveModal('windows-download') }, { divider: true }]
+        : []),
+      { label: 'Roadmap...', action: () => setActiveModal('roadmap') },
+      { label: 'Credits...', action: () => setActiveModal('credits') },
+    ],
   };
 
   return (
     <div
       ref={barRef}
-      className="h-7 shrink-0 flex items-center justify-between bg-[var(--bg-app)] border-b border-[var(--border)] px-1.5 select-none z-40"
+      className={`app-drag h-7 shrink-0 flex items-center justify-between bg-[var(--bg-app)] border-b border-[var(--border)] px-1.5 select-none z-40 ${
+        isDesktop ? 'pr-[144px]' : ''
+      }`}
     >
       <input
         ref={jarInputRef}
@@ -165,7 +181,7 @@ export const TopMenuBar: React.FC = () => {
       />
 
       {/* Left Menus */}
-      <div className="flex items-center gap-0.5">
+      <div className="app-no-drag flex items-center gap-0.5">
         <span className="px-2 text-[11px] font-semibold text-[var(--accent)] tracking-tight">
           PackItUp
         </span>

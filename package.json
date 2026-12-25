@@ -3,13 +3,17 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "main": "dist-electron/main.cjs",
   "description": "Desktop-style web studio for creating, editing, and managing Minecraft: Java Edition resource packs.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "electron:compile": "tsc -p tsconfig.electron.json --noEmit && node scripts/build-electron.mjs",
+    "desktop:dev": "concurrently -k \"vite --port 5173\" \"wait-on http://localhost:5173 && node scripts/build-electron.mjs && electron . --dev\"",
+    "desktop:build": "npm run build && npm run electron:compile && electron-builder --win"
   },
   "dependencies": {
     "jszip": "^3.10.1",
@@ -25,9 +29,51 @@
     "@types/react-dom": "^19.1.4",
     "@types/three": "^0.176.0",
     "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "electron": "^35.2.1",
+    "electron-builder": "^26.0.12",
     "tailwindcss": "^4.1.6",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
-    "vitest": "^3.1.3"
+    "vitest": "^3.1.3",
+    "wait-on": "^8.0.3"
+  },
+  "build": {
+    "appId": "com.bepsteak.packitup",
+    "productName": "PackItUp",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "PackItUp-Setup.exe"
+    },
+    "portable": {
+      "artifactName": "PackItUp-Portable.exe"
+    }
   }
 }

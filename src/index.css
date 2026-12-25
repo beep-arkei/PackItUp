@@ -310,3 +310,11 @@ input[type="range"].studio-slider:hover::-moz-range-thumb {
 .mc-obfuscated {
   animation: mc-obf-flicker 120ms steps(2, end) infinite;
 }
+
+/* Electron frameless titlebar drag regions */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}

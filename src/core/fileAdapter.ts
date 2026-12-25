@@ -1,4 +1,5 @@
 import type { StorageMode } from './types';
+import { isDesktopApp } from './desktopBridge';
 
 export interface DirectoryPickerWindow extends Window {
   showDirectoryPicker?: (options?: {
@@ -8,6 +9,9 @@ export interface DirectoryPickerWindow extends Window {
 }
 
 export function detectStorageMode(): StorageMode {
+  if (isDesktopApp()) {
+    return 'native-windows';
+  }
   if (typeof window !== 'undefined' && typeof (window as DirectoryPickerWindow).showDirectoryPicker === 'function') {
     return 'chromium-fsa';
   }

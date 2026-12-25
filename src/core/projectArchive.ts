@@ -3,6 +3,7 @@ import type { ProjectConfig, StorageMode, StoredBinary } from './types';
 import { buildPackMcmeta } from './minecraftVersions';
 import { downloadBlob, writePackToResourcePacksDir } from './fileAdapter';
 import { base64ToArrayBuffer, mimeFromPath, readPngDimensions } from './jarLoader';
+import { getDesktopBridge } from './desktopBridge';
 
 export interface PackItUpManifest {
   format: 'packitup';
@@ -49,10 +50,16 @@ export async function buildPackItUpDeltaBlob(
 export async function savePackItUpDelta(
   project: ProjectConfig,
   edits: Map<string, StoredBinary>
-): Promise<void> {
+): Promise<string | null> {
   const blob = await buildPackItUpDeltaBlob(project, edits);
   const safeName = project.name.replace(/[<>:"/\\|?*]/g, '_').trim() || 'project';
+  const bridge = getDesktopBridge();
+  if (bridge) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return bridge.savePackItUpDialog(`${safeName}.packitup`, bytes);
+  }
   downloadBlob(blob, `${safeName}.packitup`);
+  return `${safeName}.packitup`;
 }
 
 export async function loadPackItUpDelta(
@@ -103,8 +110,9 @@ export async function exportMinecraftResourcePack(
   project: ProjectConfig,
   edits: Map<string, StoredBinary>,
   mode: StorageMode,
-  minecraftDirHandle?: FileSystemDirectoryHandle | null
-): Promise<{ method: 'fsa' | 'download'; location: string; fileCount: number }> {
+  minecraftDirHandle?: FileSystemDirectoryHandle | null,
+  nativeMinecraftPath?: string | null
+): Promise<{ method: 'native' | 'fsa' | 'download'; location: string; fileCount: number }> {
   const output = new Map<string, ArrayBuffer | string>();
 
   // pack.mcmeta (use edited pack.mcmeta if user edited it directly, else build from project metadata)
@@ -129,6 +137,21 @@ export async function exportMinecraftResourcePack(
   }
 
   const safeName = project.name.replace(/[<>:"/\\|?*]/g, '_').trim() || 'PackItUp_Pack';
+
+  const bridge = getDesktopBridge();
+  if (mode === 'native-windows' && bridge && nativeMinecraftPath) {
+    const nativeFiles = Array.from(output.entries()).map(([relativePath, content]) => ({
+      relativePath,
+      data: typeof content === 'string' ? content : new Uint8Array(content),
+    }));
+    const res = await bridge.exportResourcePack({
+      minecraftDir: nativeMinecraftPath,
+      packName: safeName,
+      format: 'folder',
+      files: nativeFiles,
+    });
+    return { method: 'native', location: res.location, fileCount: res.fileCount };
+  }
 
   if (mode === 'chromium-fsa' && minecraftDirHandle) {
     const location = await writePackToResourcePacksDir(minecraftDirHandle, safeName, output);

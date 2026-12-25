@@ -61,14 +61,18 @@ export const StatusBar: React.FC = () => {
             className="inline-block w-1.5 h-1.5 rounded-[1px]"
             style={{
               backgroundColor:
-                storageMode === 'chromium-fsa' ? 'var(--status-completed)' : 'var(--warning)',
+                storageMode === 'native-windows' || storageMode === 'chromium-fsa'
+                  ? 'var(--status-completed)'
+                  : 'var(--warning)',
             }}
           />
-          {storageMode === 'chromium-fsa'
-            ? minecraftDirHandle
-              ? `Direct Sync: ${minecraftDirHandle.name}`
-              : 'Chromium Direct Sync'
-            : 'Universal / Firefox Mode'}
+          {storageMode === 'native-windows'
+            ? 'Native Windows Mode'
+            : storageMode === 'chromium-fsa'
+              ? minecraftDirHandle
+                ? `Direct Sync: ${minecraftDirHandle.name}`
+                : 'Chromium Direct Sync'
+              : 'Universal / Firefox Mode'}
         </span>
       </div>
     </footer>

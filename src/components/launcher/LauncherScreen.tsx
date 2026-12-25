@@ -15,8 +15,16 @@ export const LauncherScreen: React.FC = () => {
     jars,
     projects,
     storageMode,
+    isDesktop,
     minecraftDirHandle,
     connectMinecraftFolder,
+    nativeMinecraftPath,
+    nativeMinecraftExists,
+    nativeDetectedJars,
+    browseNativeMinecraftDir,
+    importNativeJar,
+    openPackItUpNative,
+    openResourcePacksInExplorer,
     importJar,
     removeJar,
     jarLoadProgress,
@@ -108,7 +116,11 @@ export const LauncherScreen: React.FC = () => {
       <input ref={zipPackInputRef} type="file" accept=".zip" onChange={handleZipPackChange} className="hidden" />
 
       {/* Top 28px bar */}
-      <header className="h-7 shrink-0 px-3 flex items-center justify-between bg-[var(--bg-app)] border-b border-[var(--border)]">
+      <header
+        className={`app-drag h-7 shrink-0 px-3 flex items-center justify-between bg-[var(--bg-app)] border-b border-[var(--border)] ${
+          isDesktop ? 'pr-[144px]' : ''
+        }`}
+      >
         <div className="flex items-center gap-3">
           <span className="text-xs font-semibold tracking-tight text-[var(--text-primary)]">
             PackItUp
@@ -117,7 +129,18 @@ export const LauncherScreen: React.FC = () => {
             JAVA RESOURCE PACK STUDIO
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="app-no-drag flex items-center gap-1">
+          {!isDesktop && (
+            <ToolButton
+              variant="ghost"
+              size="xs"
+              onClick={() => setActiveModal('windows-download')}
+              className="text-[var(--accent)]"
+            >
+              <PixelIcon name="download" size={16} />
+              Windows App (.exe)
+            </ToolButton>
+          )}
           <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('preferences')}>
             Preferences
           </ToolButton>
@@ -151,7 +174,9 @@ export const LauncherScreen: React.FC = () => {
               <ToolButton
                 size="md"
                 className="w-full justify-start"
-                onClick={() => packitupInputRef.current?.click()}
+                onClick={() =>
+                  isDesktop ? void openPackItUpNative() : packitupInputRef.current?.click()
+                }
               >
                 <PixelIcon name="folder-open" size={16} />
                 Open .packitup Project
@@ -185,7 +210,46 @@ export const LauncherScreen: React.FC = () => {
               <PixelIcon name="folder" size={16} />
               Select .minecraft / Pack Folder
             </ToolButton>
-            {storageMode === 'chromium-fsa' && (
+            {isDesktop && (
+              <div className="flex flex-col gap-1.5 pt-1 border-t border-[var(--border)]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-tech text-[10px] text-[var(--text-secondary)] truncate" title={nativeMinecraftPath ?? ''}>
+                    {nativeMinecraftExists ? nativeMinecraftPath : '.minecraft not found'}
+                  </span>
+                </div>
+                <div className="flex gap-1.5">
+                  <ToolButton size="xs" className="flex-1" onClick={() => void browseNativeMinecraftDir()}>
+                    Browse Launcher
+                  </ToolButton>
+                  {nativeMinecraftExists && (
+                    <ToolButton size="xs" variant="ghost" onClick={() => void openResourcePacksInExplorer()}>
+                      Open Packs
+                    </ToolButton>
+                  )}
+                </div>
+                {nativeDetectedJars.length > 0 && (
+                  <div className="max-h-[112px] overflow-auto border border-[var(--border)] divide-y divide-[var(--border)] bg-[var(--bg-canvas)]">
+                    {nativeDetectedJars.slice(0, 12).map((j) => (
+                      <button
+                        key={j.fullPath}
+                        type="button"
+                        onClick={() => void importNativeJar(j)}
+                        className="w-full px-2 py-1 flex items-center justify-between text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        title={`Load ${j.fullPath}`}
+                      >
+                        <span className="font-mono-tech text-[10px] text-[var(--text-primary)] truncate">
+                          {j.versionDirName}
+                        </span>
+                        <span className="font-mono-tech text-[9px] text-[var(--accent)] shrink-0 ml-2">
+                          Load
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {!isDesktop && storageMode === 'chromium-fsa' && (
               <ToolButton
                 size="md"
                 className="w-full justify-start"
@@ -390,15 +454,19 @@ export const LauncherScreen: React.FC = () => {
             className="inline-block w-1.5 h-1.5 rounded-[1px]"
             style={{
               backgroundColor:
-                storageMode === 'chromium-fsa' ? 'var(--status-completed)' : 'var(--warning)',
+                storageMode === 'native-windows' || storageMode === 'chromium-fsa'
+                  ? 'var(--status-completed)'
+                  : 'var(--warning)',
             }}
           />
           <span>
-            {storageMode === 'chromium-fsa'
-              ? minecraftDirHandle
-                ? `Chromium Direct Sync (${minecraftDirHandle.name})`
-                : 'Chromium Direct Sync Ready'
-              : 'Universal / Firefox Mode (JSZip)'}
+            {storageMode === 'native-windows'
+              ? 'Native Windows Mode'
+              : storageMode === 'chromium-fsa'
+                ? minecraftDirHandle
+                  ? `Chromium Direct Sync (${minecraftDirHandle.name})`
+                  : 'Chromium Direct Sync Ready'
+                : 'Universal / Firefox Mode (JSZip)'}
           </span>
         </div>
       </footer>

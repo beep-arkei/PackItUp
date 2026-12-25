@@ -30,7 +30,7 @@ export type ThemeId =
   | 'creeper-moss'
   | 'high-contrast-light';
 
-export type StorageMode = 'chromium-fsa' | 'universal';
+export type StorageMode = 'native-windows' | 'chromium-fsa' | 'universal';
 
 export type BaseMode = 'vanilla' | 'existing-overwrite' | 'existing-copy' | 'blank';
 

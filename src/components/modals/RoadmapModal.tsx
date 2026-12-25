@@ -26,13 +26,18 @@ export const RoadmapModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="p-3 bg-[var(--bg-elevated)] border border-[var(--border)]">
-            <div className="font-mono-tech text-[10px] text-[var(--accent)]">MILESTONE 02</div>
+          <div className="p-3 bg-[var(--bg-elevated)] border border-[var(--status-completed)]/50">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-tech text-[10px] text-[var(--status-completed)]">MILESTONE 02 — COMPLETED</span>
+              <span className="font-mono-tech text-[9px] px-1.5 py-0.5 bg-[var(--status-completed)]/15 text-[var(--status-completed)] border border-[var(--status-completed)]/40">
+                SHIPPED
+              </span>
+            </div>
             <div className="text-xs font-semibold text-[var(--text-primary)] mt-1">
-              Electron / Tauri Standalone Desktop (.exe) Packaging
+              Electron Standalone Desktop (.exe) Packaging
             </div>
             <div className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">
-              Native desktop executable with silent .minecraft path auto-detection, direct file watching, and instant pack sync.
+              Packaged Windows NSIS installer and portable executable with automatic %APPDATA%\.minecraft detection, direct JAR scanning, native save/open dialogs, and direct resourcepacks/ export.
             </div>
           </div>
         </div>

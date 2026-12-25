@@ -31,6 +31,7 @@ import {
   type AssetIndexEntry,
 } from '../core/db';
 import { detectStorageMode, pickMinecraftDirectory, scanDirectoryHandleForJars } from '../core/fileAdapter';
+import { getDesktopBridge, type NativeJarEntry } from '../core/desktopBridge';
 import { loadJarFile, mimeFromPath, readPngDimensions, type LoadProgress, type LoadedPackData } from '../core/jarLoader';
 import { classifyAssetPath } from '../core/assetMeta';
 import { validateAssets } from '../core/validation';
@@ -42,7 +43,8 @@ export type ModalId =
   | 'project-settings'
   | 'preferences'
   | 'roadmap'
-  | 'credits';
+  | 'credits'
+  | 'windows-download';
 
 export interface ToastMessage {
   id: string;
@@ -53,8 +55,16 @@ export interface ToastMessage {
 interface ProjectContextValue {
   // Environment
   storageMode: StorageMode;
+  isDesktop: boolean;
   minecraftDirHandle: FileSystemDirectoryHandle | null;
   connectMinecraftFolder: () => Promise<File[]>;
+  nativeMinecraftPath: string | null;
+  nativeMinecraftExists: boolean;
+  nativeDetectedJars: NativeJarEntry[];
+  browseNativeMinecraftDir: () => Promise<void>;
+  importNativeJar: (jar: NativeJarEntry) => Promise<JarRecord | null>;
+  openPackItUpNative: () => Promise<void>;
+  openResourcePacksInExplorer: () => Promise<void>;
 
   // Cached JARs & projects
   jars: JarRecord[];
@@ -131,7 +141,11 @@ const ProjectContext = createContext<ProjectContextValue | null>(null);
 
 export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [storageMode] = useState<StorageMode>(() => detectStorageMode());
+  const isDesktop = storageMode === 'native-windows';
   const [minecraftDirHandle, setMinecraftDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
+  const [nativeMinecraftPath, setNativeMinecraftPath] = useState<string | null>(null);
+  const [nativeMinecraftExists, setNativeMinecraftExists] = useState(false);
+  const [nativeDetectedJars, setNativeDetectedJars] = useState<NativeJarEntry[]>([]);
 
   const [jars, setJars] = useState<JarRecord[]>([]);
   const [projects, setProjects] = useState<ProjectConfig[]>([]);
@@ -173,7 +187,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Apply theme & custom accent
+  // Apply theme & custom accent (+ sync Electron Windows titlebar overlay)
   useEffect(() => {
     const root = document.documentElement;
     root.setAttribute('data-theme', preferences.theme);
@@ -186,7 +200,38 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       root.style.removeProperty('--accent-hover');
       root.style.removeProperty('--accent-muted');
     }
+
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      const themeChrome: Record<string, { bg: string; sym: string }> = {
+        'midnight-studio': { bg: '#121214', sym: '#a1a1aa' },
+        'obsidian-slate': { bg: '#0f1115', sym: '#9aa6b8' },
+        'creeper-moss': { bg: '#101411', sym: '#9fb0a3' },
+        'high-contrast-light': { bg: '#e7e7ea', sym: '#111114' },
+      };
+      const c = themeChrome[preferences.theme] ?? themeChrome['midnight-studio'];
+      void bridge.setTitleBarTheme(c.bg, c.sym);
+    }
   }, [preferences.theme, preferences.customAccent]);
+
+  // Auto-detect %APPDATA%\.minecraft and scan version JARs in Native Windows Mode
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    let cancelled = false;
+    void bridge.getEnvironment().then(async (env) => {
+      if (cancelled) return;
+      setNativeMinecraftPath(env.defaultMinecraftPath);
+      setNativeMinecraftExists(env.defaultMinecraftExists);
+      if (env.defaultMinecraftExists) {
+        const found = await bridge.scanVersionJars(env.defaultMinecraftPath);
+        if (!cancelled) setNativeDetectedJars(found);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const refreshLibrary = useCallback(async () => {
     try {
@@ -230,6 +275,46 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast(`Connected folder "${handle.name}" (${found.length} JAR${found.length === 1 ? '' : 's'} detected).`, 'success');
     return found;
   }, [pushToast]);
+
+  const browseNativeMinecraftDir = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    const picked = await bridge.browseMinecraftDir();
+    if (!picked) return;
+    setNativeMinecraftPath(picked);
+    setNativeMinecraftExists(true);
+    const found = await bridge.scanVersionJars(picked);
+    setNativeDetectedJars(found);
+    pushToast(`Connected "${picked}" (${found.length} JAR${found.length === 1 ? '' : 's'} found).`, 'success');
+  }, [pushToast]);
+
+  const importNativeJar = useCallback(
+    async (jar: NativeJarEntry): Promise<JarRecord | null> => {
+      const bridge = getDesktopBridge();
+      if (!bridge) return null;
+      try {
+        const bytes = await bridge.readFileBytes(jar.fullPath);
+        const file = new File([bytes.slice()], jar.fileName, { type: 'application/java-archive' });
+        const record = await loadJarFile(file, (p) => setJarLoadProgress(p));
+        const all = await getAllJars();
+        setJars(all);
+        pushToast(`Cached Minecraft ${record.versionName} (pack_format ${record.packFormat}) — ${record.assetCount} assets.`, 'success');
+        setTimeout(() => setJarLoadProgress(null), 1200);
+        return record;
+      } catch (err) {
+        setJarLoadProgress(null);
+        pushToast(err instanceof Error ? err.message : 'Failed to load local .jar', 'error');
+        return null;
+      }
+    },
+    [pushToast]
+  );
+
+  const openResourcePacksInExplorer = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge || !nativeMinecraftPath) return;
+    await bridge.openResourcePacksFolder(nativeMinecraftPath);
+  }, [nativeMinecraftPath]);
 
   const importJar = useCallback(
     async (file: File): Promise<JarRecord | null> => {
@@ -651,11 +736,22 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [jars, createProject]
   );
 
+  const openPackItUpNative = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    const picked = await bridge.openPackItUpDialog();
+    if (!picked) return;
+    const file = new File([picked.data.slice()], picked.name, { type: 'application/zip' });
+    await openPackItUpFile(file);
+  }, [openPackItUpFile]);
+
   const saveDeltaProject = useCallback(async () => {
     if (!activeProject) return;
     try {
-      await savePackItUpDelta(activeProject, editsMap);
-      pushToast(`Saved ${activeProject.name}.packitup (${editsMap.size} delta files).`, 'success');
+      const savedTo = await savePackItUpDelta(activeProject, editsMap);
+      if (savedTo) {
+        pushToast(`Saved ${savedTo} (${editsMap.size} delta files).`, 'success');
+      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to save .packitup', 'error');
     }
@@ -668,9 +764,12 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         activeProject,
         editsMap,
         storageMode,
-        minecraftDirHandle
+        minecraftDirHandle,
+        nativeMinecraftPath
       );
-      if (res.method === 'fsa') {
+      if (res.method === 'native') {
+        pushToast(`Exported ${res.fileCount} files to ${res.location}.`, 'success');
+      } else if (res.method === 'fsa') {
         pushToast(`Exported ${res.fileCount} files directly to ${res.location}.`, 'success');
       } else {
         pushToast(`Downloaded ${res.location} (${res.fileCount} files).`, 'success');
@@ -678,7 +777,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to export resource pack', 'error');
     }
-  }, [activeProject, editsMap, storageMode, minecraftDirHandle, pushToast]);
+  }, [activeProject, editsMap, storageMode, minecraftDirHandle, nativeMinecraftPath, pushToast]);
 
   // Global keyboard shortcut: Ctrl+S to save .packitup delta
   useEffect(() => {
@@ -703,8 +802,16 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     <ProjectContext.Provider
       value={{
         storageMode,
+        isDesktop,
         minecraftDirHandle,
         connectMinecraftFolder,
+        nativeMinecraftPath,
+        nativeMinecraftExists,
+        nativeDetectedJars,
+        browseNativeMinecraftDir,
+        importNativeJar,
+        openPackItUpNative,
+        openResourcePacksInExplorer,
         jars,
         projects,
         refreshLibrary,

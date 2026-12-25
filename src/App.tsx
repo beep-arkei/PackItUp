@@ -7,10 +7,11 @@ import { ProjectSettingsModal } from './components/modals/ProjectSettingsModal';
 import { PreferencesModal } from './components/modals/PreferencesModal';
 import { RoadmapModal } from './components/modals/RoadmapModal';
 import { CreditsModal } from './components/modals/CreditsModal';
+import { WindowsDownloadModal } from './components/modals/WindowsDownloadModal';
 import { PixelIcon } from './components/ui/PixelIcon';
 
 const AppContent: React.FC = () => {
-  const { screen, activeModal, toasts, dismissToast } = useProject();
+  const { screen, activeModal, isDesktop, toasts, dismissToast } = useProject();
 
   return (
     <>
@@ -21,6 +22,7 @@ const AppContent: React.FC = () => {
       {activeModal === 'preferences' && <PreferencesModal />}
       {activeModal === 'roadmap' && <RoadmapModal />}
       {activeModal === 'credits' && <CreditsModal />}
+      {!isDesktop && activeModal === 'windows-download' && <WindowsDownloadModal />}
 
       {/* Toast Notifications */}
       {toasts.length > 0 && (
