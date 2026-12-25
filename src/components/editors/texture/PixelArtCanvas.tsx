@@ -968,21 +968,25 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
       >
         {/* Top floating inline tool bar */}
         <div className="absolute top-2 left-2 z-20 flex flex-wrap items-center gap-2 px-2 py-1 bg-[var(--bg-panel)] border border-[var(--border)] rounded-[2px]">
-          {(tool === 'pencil' || tool === 'eraser' || tool === 'line') && (
-            <div className="flex items-center gap-1.5 text-[10px] font-mono-tech text-[var(--text-muted)]">
-              <span>SIZE</span>
-              <input
-                type="range"
-                min={1}
-                max={tool === 'eraser' ? 16 : 8}
-                step={1}
-                value={tool === 'eraser' ? brushSize : Math.min(8, brushSize)}
-                onChange={(e) => setBrushSize(Number(e.target.value))}
-                className="studio-slider w-16"
-              />
-              <span className="text-[var(--text-primary)]">{brushSize}px</span>
-            </div>
-          )}
+          {(tool === 'pencil' || tool === 'eraser' || tool === 'line') && (() => {
+            const maxBrushSize = tool === 'eraser' || width >= 64 || height >= 64 ? 16 : 8;
+            const displayedSize = Math.min(maxBrushSize, brushSize);
+            return (
+              <div className="flex items-center gap-1.5 text-[10px] font-mono-tech text-[var(--text-muted)]">
+                <span>SIZE</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={maxBrushSize}
+                  step={1}
+                  value={displayedSize}
+                  onChange={(e) => setBrushSize(Number(e.target.value))}
+                  className="studio-slider w-16"
+                />
+                <span className="text-[var(--text-primary)]">{displayedSize}px</span>
+              </div>
+            );
+          })()}
           {tool === 'eraser' && (
             <div className="flex items-center gap-1.5 text-[10px] font-mono-tech text-[var(--text-muted)]">
               <span>OPAC</span>

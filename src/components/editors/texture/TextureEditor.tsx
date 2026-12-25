@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useProject } from '../../../state/ProjectContext';
-import type { AssetStatus } from '../../../core/types';
+import { RESOLUTION_OPTIONS, type AssetStatus } from '../../../core/types';
 import { PixelArtCanvas, type PixelArtCanvasHandle } from './PixelArtCanvas';
 import { ColorGradingPanel, canvasToPngBuffer } from './ColorGradingPanel';
 import { McmetaTimeline } from './McmetaTimeline';
 import { Texture3DPreview } from './Texture3DPreview';
 import { PixelizeModal } from './PixelizeModal';
 import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
-import { computeRecommendedDimensions } from '../../../core/pixelize';
-import { decodePngRgba, encodePngRgba, hasZeroAlphaRgbPixels, isCompletelyBlankRgba } from '../../../core/pngCodec';
+import { computeTextureCanvasDimensions } from '../../../core/pixelize';
+import { decodePngRgba, encodePngRgba, hasZeroAlphaRgbPixels, isCompletelyBlankRgba, resampleRgbaNearest } from '../../../core/pngCodec';
 import { getDesktopBridge, isDesktopApp } from '../../../core/desktopBridge';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
@@ -45,10 +45,21 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     saveAssetEdit,
     resetAssetToVanilla,
     setAssetStatuses,
+    updateActiveProject,
     updateTelemetry,
     registerUndoRedo,
     pushToast,
   } = useProject();
+
+  const overrideRes = activeProject?.resolutionOverrides?.[path] ?? null;
+  const effectivePackRes = overrideRes ?? (activeProject?.targetResolution ?? 16);
+  const overrideResRef = useRef<number | null>(overrideRes);
+  overrideResRef.current = overrideRes;
+  const effectivePackResRef = useRef<number>(effectivePackRes);
+  effectivePackResRef.current = effectivePackRes;
+  const isCurrentUneditedRef = useRef(false);
+  const vanillaRgbaRef = useRef<{ width: number; height: number; data: Uint8ClampedArray } | null>(null);
+  const prevProjectTargetResRef = useRef<number | null>(activeProject?.targetResolution ?? null);
 
   const [mode, setMode] = useState<TextureMode>('pixel');
   const [show3D, setShow3D] = useState(false); // Collapsed by default to save GPU resources
@@ -106,8 +117,12 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
 
   const handleIncomingCanvas = useCallback(
     (canvas: HTMLCanvasElement, sourceLabel: string) => {
-      const packRes = activeProject?.targetResolution ?? 16;
-      const expected = computeRecommendedDimensions(vanillaDims, dims, packRes);
+      const expected = computeTextureCanvasDimensions(
+        vanillaDims,
+        dims,
+        effectivePackRes,
+        overrideRes !== null
+      );
       if (canvas.width !== expected.width || canvas.height !== expected.height) {
         setPixelizeState({
           sourceCanvas: canvas,
@@ -118,7 +133,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
         applyRawCanvas(canvas, `Imported ${sourceLabel}. Click Save Edit to store.`);
       }
     },
-    [activeProject?.targetResolution, vanillaDims, dims, applyRawCanvas]
+    [effectivePackRes, overrideRes, vanillaDims, dims, applyRawCanvas]
   );
 
   useEffect(() => {
@@ -140,12 +155,17 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           setVanillaDims(null);
         }
         if (!bin) {
+          isCurrentUneditedRef.current = false;
+          vanillaRgbaRef.current = null;
           setMissing(true);
           setImageData(null);
           setLoading(false);
           return;
         }
         try {
+          const isUnedited = vanillaBin ? bin.ownerId === vanillaBin.ownerId : false;
+          isCurrentUneditedRef.current = isUnedited;
+
           // Prefer exact straight-alpha PNG decode so alpha=0 RGB pixels (enderman_eyes.png) are preserved
           const decodedPng = bin.path.toLowerCase().endsWith('.png')
             ? await decodePngRgba(bin.data)
@@ -153,18 +173,55 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
 
           if (cancelled) return;
 
+          const curOverride = overrideResRef.current;
+          const curEffectivePackRes = effectivePackResRef.current;
+
           if (decodedPng) {
+            const baseVanillaDims =
+              vanillaBin?.width && vanillaBin?.height
+                ? { width: vanillaBin.width, height: vanillaBin.height }
+                : { width: decodedPng.width, height: decodedPng.height };
+
+            vanillaRgbaRef.current = isUnedited
+              ? {
+                  width: decodedPng.width,
+                  height: decodedPng.height,
+                  data: new Uint8ClampedArray(decodedPng.data),
+                }
+              : null;
+
+            const shouldAutoScale = isUnedited || curOverride !== null;
+            const target = shouldAutoScale
+              ? computeTextureCanvasDimensions(
+                  baseVanillaDims,
+                  { width: decodedPng.width, height: decodedPng.height },
+                  curEffectivePackRes,
+                  curOverride !== null
+                )
+              : { width: decodedPng.width, height: decodedPng.height };
+
+            const workingRgba =
+              target.width !== decodedPng.width || target.height !== decodedPng.height
+                ? resampleRgbaNearest(
+                    decodedPng.data,
+                    decodedPng.width,
+                    decodedPng.height,
+                    target.width,
+                    target.height
+                  )
+                : decodedPng.data;
+
             const imgData = new ImageData(
-              new Uint8ClampedArray(decodedPng.data.buffer as ArrayBuffer),
-              decodedPng.width,
-              decodedPng.height
+              new Uint8ClampedArray(workingRgba.buffer as ArrayBuffer),
+              target.width,
+              target.height
             );
             const canvas = document.createElement('canvas');
-            canvas.width = decodedPng.width;
-            canvas.height = decodedPng.height;
+            canvas.width = target.width;
+            canvas.height = target.height;
             canvas.getContext('2d')!.putImageData(imgData, 0, 0);
 
-            setDims({ width: decodedPng.width, height: decodedPng.height });
+            setDims(target);
             setImageData(imgData);
             setHasZeroAlphaRgb(decodedPng.hasZeroAlphaRgb);
             if (!vanillaBin?.width && !vanillaBin?.height) {
@@ -184,16 +241,59 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             liveCanvasRef.current = canvas;
             setLiveCanvasSnapshot(canvas);
           } else {
-            const canvas = await decodeImageBufferToCanvas(bin.data, bin.mimeType);
+            const rawCanvas = await decodeImageBufferToCanvas(bin.data, bin.mimeType);
             if (cancelled) return;
-            const ctx = canvas.getContext('2d')!;
-            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            setDims({ width: canvas.width, height: canvas.height });
+            const rawImg = rawCanvas.getContext('2d')!.getImageData(0, 0, rawCanvas.width, rawCanvas.height);
+            const baseVanillaDims =
+              vanillaBin?.width && vanillaBin?.height
+                ? { width: vanillaBin.width, height: vanillaBin.height }
+                : { width: rawCanvas.width, height: rawCanvas.height };
+
+            vanillaRgbaRef.current = isUnedited
+              ? {
+                  width: rawCanvas.width,
+                  height: rawCanvas.height,
+                  data: new Uint8ClampedArray(rawImg.data),
+                }
+              : null;
+
+            const shouldAutoScale = isUnedited || curOverride !== null;
+            const target = shouldAutoScale
+              ? computeTextureCanvasDimensions(
+                  baseVanillaDims,
+                  { width: rawCanvas.width, height: rawCanvas.height },
+                  curEffectivePackRes,
+                  curOverride !== null
+                )
+              : { width: rawCanvas.width, height: rawCanvas.height };
+
+            let canvas = rawCanvas;
+            let imgData = rawImg;
+            if (target.width !== rawCanvas.width || target.height !== rawCanvas.height) {
+              const resampled = resampleRgbaNearest(
+                rawImg.data,
+                rawCanvas.width,
+                rawCanvas.height,
+                target.width,
+                target.height
+              );
+              imgData = new ImageData(
+                new Uint8ClampedArray(resampled.buffer as ArrayBuffer),
+                target.width,
+                target.height
+              );
+              canvas = document.createElement('canvas');
+              canvas.width = target.width;
+              canvas.height = target.height;
+              canvas.getContext('2d')!.putImageData(imgData, 0, 0);
+            }
+
+            setDims(target);
             setImageData(imgData);
             setHasZeroAlphaRgb(hasZeroAlphaRgbPixels(imgData.data));
             setIsDamagedBlank(false);
             if (!vanillaBin?.width && !vanillaBin?.height) {
-              setVanillaDims({ width: canvas.width, height: canvas.height });
+              setVanillaDims({ width: rawCanvas.width, height: rawCanvas.height });
             }
             liveCanvasRef.current = canvas;
             setLiveCanvasSnapshot(canvas);
@@ -216,6 +316,94 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
       cancelled = true;
     };
   }, [path, readAssetData, readVanillaAssetData]);
+
+  // Live-update unedited texture grid if Project Settings targetResolution changes
+  useEffect(() => {
+    const nextRes = activeProject?.targetResolution ?? null;
+    const prevRes = prevProjectTargetResRef.current;
+    prevProjectTargetResRef.current = nextRes;
+    if (!nextRes || prevRes === null || nextRes === prevRes) return;
+    if (loading || overrideRes !== null || !isCurrentUneditedRef.current) return;
+    const base = vanillaRgbaRef.current;
+    if (!base) return;
+
+    const target = computeTextureCanvasDimensions(
+      { width: base.width, height: base.height },
+      { width: base.width, height: base.height },
+      nextRes,
+      false
+    );
+    if (target.width === dimsRef.current.width && target.height === dimsRef.current.height) return;
+
+    const resampled = resampleRgbaNearest(base.data, base.width, base.height, target.width, target.height);
+    const nextImgData = new ImageData(
+      new Uint8ClampedArray(resampled.buffer as ArrayBuffer),
+      target.width,
+      target.height
+    );
+    const c = document.createElement('canvas');
+    c.width = target.width;
+    c.height = target.height;
+    c.getContext('2d')!.putImageData(nextImgData, 0, 0);
+    setDims(target);
+    setImageData(nextImgData);
+    setHasZeroAlphaRgb(hasZeroAlphaRgbPixels(resampled));
+    liveCanvasRef.current = c;
+    setLiveCanvasSnapshot(c);
+  }, [activeProject?.targetResolution, loading, overrideRes]);
+
+  const handleResolutionOverrideChange = async (rawValue: string) => {
+    if (!activeProject) return;
+    const nextOverride = rawValue === '' ? null : Number(rawValue);
+    const nextOverrides = { ...(activeProject.resolutionOverrides ?? {}) };
+    if (nextOverride === null) {
+      delete nextOverrides[path];
+    } else {
+      nextOverrides[path] = nextOverride;
+    }
+    await updateActiveProject({ resolutionOverrides: nextOverrides });
+
+    const nextPackRes = nextOverride ?? activeProject.targetResolution;
+    const target = computeTextureCanvasDimensions(
+      vanillaDims,
+      dims,
+      nextPackRes,
+      nextOverride !== null
+    );
+
+    if (target.width !== dims.width || target.height !== dims.height) {
+      const currentImg = pixelCanvasRef.current?.getCompositeImageData() ?? imageData;
+      if (currentImg) {
+        const resampled = resampleRgbaNearest(
+          currentImg.data,
+          currentImg.width,
+          currentImg.height,
+          target.width,
+          target.height
+        );
+        const nextImgData = new ImageData(
+          new Uint8ClampedArray(resampled.buffer as ArrayBuffer),
+          target.width,
+          target.height
+        );
+        const c = document.createElement('canvas');
+        c.width = target.width;
+        c.height = target.height;
+        c.getContext('2d')!.putImageData(nextImgData, 0, 0);
+        setDims(target);
+        setImageData(nextImgData);
+        setHasZeroAlphaRgb(hasZeroAlphaRgbPixels(resampled));
+        liveCanvasRef.current = c;
+        setLiveCanvasSnapshot(c);
+      }
+    }
+
+    if (nextOverride === null) {
+      pushToast(`Grid reset to project default (${activeProject.targetResolution}x → ${target.width}×${target.height}).`, 'info');
+    } else {
+      pushToast(`Grid overridden to ${nextOverride}x (${target.width}×${target.height}).`, 'info');
+    }
+  };
 
   // Clipboard paste (Ctrl+V) image import
   useEffect(() => {
@@ -434,7 +622,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
       <input ref={importInputRef} type="file" accept="image/*" onChange={handleImportFile} className="hidden" />
 
       {/* Editor Sub-Toolbar */}
-      <div className="h-9 px-2.5 shrink-0 flex items-center justify-between gap-2 bg-[var(--bg-panel)] border-b border-[var(--border)]">
+      <div className="min-h-9 py-1 px-2.5 shrink-0 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-panel)] border-b border-[var(--border)]">
         <div className="flex items-center gap-1">
           <ToolButton size="xs" active={mode === 'pixel'} onClick={() => setMode('pixel')}>
             <PixelIcon name="pencil" size={16} />
@@ -529,6 +717,28 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             <PixelIcon name="external" size={16} />
             URL
           </ToolButton>
+
+          <select
+            value={overrideRes !== null ? String(overrideRes) : ''}
+            onChange={(e) => void handleResolutionOverrideChange(e.target.value)}
+            title={
+              overrideRes !== null
+                ? `Per-texture grid override (${overrideRes}x → ${dims.width}×${dims.height}). Select Project default to clear.`
+                : `Editing grid matches project resolution (${activeProject.targetResolution}x → ${dims.width}×${dims.height})`
+            }
+            className={`h-6 px-1.5 text-[11px] font-mono-tech bg-[var(--bg-elevated)] border rounded-[2px] ${
+              overrideRes !== null
+                ? 'border-[var(--accent)] text-[var(--accent)]'
+                : 'border-[var(--border)] text-[var(--text-primary)]'
+            }`}
+          >
+            <option value="">Grid: Project ({activeProject.targetResolution}x)</option>
+            {RESOLUTION_OPTIONS.map((res) => (
+              <option key={res} value={String(res)}>
+                Grid: {res}x
+              </option>
+            ))}
+          </select>
 
           <select
             value={currentStatus}
@@ -642,7 +852,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           existingCanvas={pixelizeState.existingCanvas}
           vanillaDims={vanillaDims}
           currentDims={dims}
-          packResolution={activeProject.targetResolution}
+          packResolution={effectivePackRes}
           isFromImport={pixelizeState.isFromImport}
           onClose={() => setPixelizeState(null)}
           onImportRaw={() => {

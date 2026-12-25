@@ -87,6 +87,7 @@ export interface ProjectConfig {
   minFormat?: [number, number] | number;
   maxFormat?: [number, number] | number;
   targetResolution: number; // 16..512
+  resolutionOverrides?: Record<string, number>; // Per-texture grid resolution overrides (e.g., 32, 64, 128)
   enabledCategories: AssetCategory[];
   baseMode: BaseMode;
   jarId: string | null;

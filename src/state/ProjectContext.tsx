@@ -815,7 +815,12 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const issues = useMemo<ValidationIssue[]>(() => {
     if (!activeProject) return [];
-    return validateAssets(assets, activeProject.targetResolution, textCache);
+    return validateAssets(
+      assets,
+      activeProject.targetResolution,
+      textCache,
+      activeProject.resolutionOverrides
+    );
   }, [activeProject, assets, textCache]);
 
   const progressStats = useMemo(() => {

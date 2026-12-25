@@ -84,6 +84,41 @@ export function isCompletelyBlankRgba(data: Uint8ClampedArray): boolean {
 }
 
 /**
+ * Pure straight-alpha nearest-neighbor RGBA resampler.
+ * Copies exact `(R, G, B, A)` bytes verbatim without premultiplied-alpha conversion,
+ * preserving hidden RGB data at `alpha = 0` (e.g., `enderman_eyes.png`).
+ */
+export function resampleRgbaNearest(
+  src: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number
+): Uint8ClampedArray {
+  const safeSrcW = Math.max(1, Math.floor(srcW));
+  const safeSrcH = Math.max(1, Math.floor(srcH));
+  const safeDstW = Math.max(1, Math.floor(dstW));
+  const safeDstH = Math.max(1, Math.floor(dstH));
+  if (safeSrcW === safeDstW && safeSrcH === safeDstH) {
+    return new Uint8ClampedArray(src);
+  }
+  const out = new Uint8ClampedArray(safeDstW * safeDstH * 4);
+  for (let y = 0; y < safeDstH; y++) {
+    const sy = Math.min(safeSrcH - 1, Math.floor((y * safeSrcH) / safeDstH));
+    for (let x = 0; x < safeDstW; x++) {
+      const sx = Math.min(safeSrcW - 1, Math.floor((x * safeSrcW) / safeDstW));
+      const sIdx = (sy * safeSrcW + sx) * 4;
+      const dIdx = (y * safeDstW + x) * 4;
+      out[dIdx] = src[sIdx];
+      out[dIdx + 1] = src[sIdx + 1];
+      out[dIdx + 2] = src[sIdx + 2];
+      out[dIdx + 3] = src[sIdx + 3];
+    }
+  }
+  return out;
+}
+
+/**
  * Decodes a non-interlaced PNG buffer into **exact straight-alpha RGBA** bytes
  * without going through HTML5 Canvas premultiplied-alpha conversion.
  * Preserves RGB values at `alpha = 0` (critical for `enderman_eyes.png` and similar).

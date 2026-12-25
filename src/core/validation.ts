@@ -89,7 +89,8 @@ export function validateMcmetaContent(
 export function validateAssets(
   assets: AssetEntry[],
   targetResolution: number,
-  textContents?: Map<string, string>
+  textContents?: Map<string, string>,
+  resolutionOverrides?: Record<string, number>
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const byPath = new Map<string, AssetEntry>();
@@ -97,6 +98,7 @@ export function validateAssets(
 
   for (const asset of assets) {
     // 1. Texture resolution check (only square block/item textures, supporting vertical animated strips)
+    const effectiveRes = resolutionOverrides?.[asset.path] ?? targetResolution;
     if (
       asset.tags.checkResolution &&
       asset.width &&
@@ -104,16 +106,20 @@ export function validateAssets(
     ) {
       const isVerticalStrip = asset.height > asset.width && asset.height % asset.width === 0;
       const matchesTarget =
-        asset.width === targetResolution &&
-        (asset.height === targetResolution || isVerticalStrip);
+        asset.width === effectiveRes &&
+        (asset.height === effectiveRes || isVerticalStrip);
 
       if (!matchesTarget) {
+        const label =
+          resolutionOverrides?.[asset.path] !== undefined
+            ? `override target ${effectiveRes}x${effectiveRes}`
+            : `project target ${effectiveRes}x${effectiveRes}`;
         issues.push({
           id: `res:${asset.path}`,
           path: asset.path,
           severity: 'warning',
           code: 'resolution-mismatch',
-          message: `Resolution ${asset.width}x${asset.height} differs from project target ${targetResolution}x${targetResolution}.`,
+          message: `Resolution ${asset.width}x${asset.height} differs from ${label}.`,
         });
       }
     }

@@ -51,6 +51,36 @@ export function computeRecommendedDimensions(
   return { width: w, height: h };
 }
 
+/**
+ * Computes the working Pixel Studio grid dimensions for a texture:
+ * - Scales proportionally to `effectivePackRes` relative to `vanillaDims`.
+ * - When `!isExplicitOverride`, keeps oversized atlases (native max dim >= 256) at
+ *   native size and caps automatic upscaled dimensions at 1024px to avoid stalls.
+ */
+export function computeTextureCanvasDimensions(
+  vanillaDims: { width: number; height: number } | null,
+  currentDims: { width: number; height: number },
+  effectivePackRes: number,
+  isExplicitOverride: boolean
+): { width: number; height: number } {
+  const base = vanillaDims ?? currentDims;
+  if (!isExplicitOverride && Math.max(base.width, base.height) >= 256) {
+    return { width: base.width, height: base.height };
+  }
+  const recommended = computeRecommendedDimensions(vanillaDims, currentDims, effectivePackRes);
+  if (!isExplicitOverride) {
+    const maxDim = Math.max(recommended.width, recommended.height);
+    if (maxDim > 1024) {
+      const capScale = 1024 / maxDim;
+      return {
+        width: Math.max(1, Math.round(recommended.width * capScale)),
+        height: Math.max(1, Math.round(recommended.height * capScale)),
+      };
+    }
+  }
+  return recommended;
+}
+
 const BAYER_2X2 = [
   [0, 2],
   [3, 1],
