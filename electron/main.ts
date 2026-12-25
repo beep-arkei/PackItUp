@@ -36,7 +36,7 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 700,
     backgroundColor: '#121214',
-    icon: existsSync(iconPath) ? iconPath : undefined,
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
     titleBarStyle: 'hidden',
     titleBarOverlay: {
       color: '#121214',
@@ -49,10 +49,16 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false,
     },
-    show: false,
+    show: true,
   });
 
   mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+    mainWindow?.focus();
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+    console.error('[PackItUp] did-fail-load:', errorCode, errorDescription);
     mainWindow?.show();
   });
 
@@ -321,22 +327,35 @@ function registerIpcHandlers(): void {
   });
 }
 
-app.whenReady().then(() => {
-  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    if (permission === 'media') {
-      callback(true);
-      return;
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
     }
-    callback(false);
   });
 
-  registerIpcHandlers();
-  createWindow();
+  app.whenReady().then(() => {
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+      if (permission === 'media') {
+        callback(true);
+        return;
+      }
+      callback(false);
+    });
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    registerIpcHandlers();
+    createWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
   });
-});
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

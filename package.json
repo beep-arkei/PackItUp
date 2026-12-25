@@ -50,6 +50,7 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "build/icon.ico",
       "package.json"
     ],
     "asarUnpack": [
