@@ -155,7 +155,7 @@ describe('assetMeta modern client definitions', () => {
     const tags = classifyAssetPath('assets/minecraft/items/birch_fence.json');
     expect(tags.mediaType).toBe('model');
     expect(tags.category).toBe('models');
-    expect(tags.domain).toBe('item_def');
+    expect(tags.domain).toBe('Item Definitions');
     expect(tags.subject).toBe('birch_fence');
   });
 

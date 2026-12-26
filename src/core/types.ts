@@ -103,7 +103,7 @@ export interface ValidationIssue {
   id: string;
   path: string;
   severity: 'error' | 'warning';
-  code: 'resolution-mismatch' | 'invalid-mcmeta' | 'invalid-json' | 'missing-texture';
+  code: 'resolution-mismatch' | 'invalid-mcmeta' | 'invalid-json' | 'missing-texture' | 'missing-model';
   message: string;
 }
 

@@ -203,7 +203,7 @@ export function classifyAssetPath(path: string): AssetMetadataTags {
     domain = norm.includes('/blockstates/')
       ? 'blockstate'
       : norm.includes('/items/')
-        ? 'item_def'
+        ? 'Item Definitions'
         : norm.includes('/models/item/')
           ? 'item_model'
           : 'block_model';

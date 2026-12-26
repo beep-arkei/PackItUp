@@ -10,85 +10,49 @@ import {
   type MinecraftModelJson,
 } from '../../core/minecraftModelResolver';
 import { buildThreeModelGroup } from '../../core/threeModelBuilder';
+import {
+  DEFAULT_SIMULATION_STATE,
+  DISPLAY_CONTEXT_VALUES,
+  NODE_TYPE_OPTIONS,
+  convertLegacyOverridesToItemDef,
+  createDefaultNode,
+  deriveRuleCommandHints,
+  evaluateItemModelTree,
+  evaluateLegacyOverrides,
+  extractItemIdFromPath,
+  generateGiveCommand,
+  serializeNodePath,
+  setNodeAtPath,
+  wrapNodeAtPath,
+  type ItemDefinitionJson,
+  type ItemModelNode,
+  type ItemSimulationState,
+  type LegacyModelOverride,
+  type NodePath,
+} from '../../core/itemDefinitions';
+import { ItemRuleNodeCard } from './ItemRuleNodeCard';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
+import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
 import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
 
-interface ItemModelNode {
-  type?: string;
-  model?: string;
-  tints?: unknown[];
-  property?: string;
-  on_true?: ItemModelNode;
-  on_false?: ItemModelNode;
-  fallback?: ItemModelNode;
-  cases?: { when?: unknown; model?: ItemModelNode }[];
-  entries?: { threshold?: number; model?: ItemModelNode }[];
-  models?: ItemModelNode[];
-  base?: string;
-  [key: string]: unknown;
+interface ItemDefinitionEditorProps {
+  path: string;
+  legacyOverrideMode?: boolean;
+  onBackToModel3D?: () => void;
 }
 
-interface ItemDefinitionJson {
-  model?: ItemModelNode;
-  hand_animation_on_swap?: boolean;
-  oversized_in_gui?: boolean;
-  [key: string]: unknown;
-}
+const LEGACY_PREDICATE_KEYS = ['custom_model_data', 'damage', 'damaged', 'pulling', 'pull'];
 
-const ITEM_DEF_TYPES = [
-  'minecraft:model',
-  'minecraft:condition',
-  'minecraft:select',
-  'minecraft:range_dispatch',
-  'minecraft:composite',
-  'minecraft:special',
-  'minecraft:empty',
-];
-
-interface ExtractedModelBranch {
-  label: string;
-  modelRef: string;
-}
-
-function extractBranches(node: ItemModelNode | undefined, prefix = 'root'): ExtractedModelBranch[] {
-  if (!node || typeof node !== 'object') return [];
-  const type = (node.type ?? '').replace(/^minecraft:/, '');
-  if (type === 'model' && typeof node.model === 'string') {
-    return [{ label: prefix, modelRef: node.model }];
-  }
-  if (type === 'special' && typeof node.base === 'string') {
-    return [{ label: `${prefix} (special base)`, modelRef: node.base }];
-  }
-  const out: ExtractedModelBranch[] = [];
-  if (type === 'condition') {
-    out.push(...extractBranches(node.on_true, `${prefix}:true`));
-    out.push(...extractBranches(node.on_false, `${prefix}:false`));
-  } else if (type === 'select') {
-    node.cases?.forEach((c, idx) => {
-      const whenLabel = c.when !== undefined ? String(Array.isArray(c.when) ? c.when[0] : c.when) : `#${idx}`;
-      out.push(...extractBranches(c.model, whenLabel));
-    });
-    out.push(...extractBranches(node.fallback, 'fallback'));
-  } else if (type === 'range_dispatch') {
-    node.entries?.forEach((e) => {
-      out.push(...extractBranches(e.model, `≥${e.threshold ?? 0}`));
-    });
-    out.push(...extractBranches(node.fallback, 'fallback'));
-  } else if (type === 'composite') {
-    node.models?.forEach((m, idx) => {
-      out.push(...extractBranches(m, `layer${idx}`));
-    });
-  } else if (typeof node.model === 'string') {
-    out.push({ label: prefix, modelRef: node.model });
-  }
-  return out;
-}
-
-export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
+export const ItemDefinitionEditor: React.FC<ItemDefinitionEditorProps> = ({
+  path,
+  legacyOverrideMode = false,
+  onBackToModel3D,
+}) => {
   const {
+    activeProject,
     assets,
     readAssetData,
     saveAssetEdit,
@@ -96,16 +60,33 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
     setAssetStatuses,
     setActivePath,
     refreshTextValidation,
+    registerUndoRedo,
     pushToast,
   } = useProject();
 
+  const packFormat = activeProject?.packFormat ?? 46;
+  const isLegacyPack = legacyOverrideMode || packFormat < 46;
+  const itemId = useMemo(() => extractItemIdFromPath(path), [path]);
+  const fallbackModelRef = `minecraft:item/${itemId}`;
+
+  // 1.21.4+ state
   const [data, setData] = useState<ItemDefinitionJson>({});
+  // Legacy model overrides state (models/item/*.json)
+  const [legacyDoc, setLegacyDoc] = useState<Record<string, unknown>>({});
+  const [legacyOverrides, setLegacyOverrides] = useState<LegacyModelOverride[]>([]);
+
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
   const [rawMode, setRawMode] = useState(false);
-  const [showCloneModal, setShowCloneModal] = useState(false);
   const [rawText, setRawText] = useState('{}');
+  const [showPreview3D, setShowPreview3D] = useState(true);
+  const [showCloneModal, setShowCloneModal] = useState(false);
   const [missing, setMissing] = useState(false);
-  const [activeBranchIdx, setActiveBranchIdx] = useState(0);
+  const [selectedPath, setSelectedPath] = useState<NodePath>([]);
+  const [simState, setSimState] = useState<ItemSimulationState>(DEFAULT_SIMULATION_STATE);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const [unresolvedCount, setUnresolvedCount] = useState(0);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
 
   const mountRef = useRef<HTMLDivElement>(null);
   const orbitRef = useRef<THREE.Group | null>(null);
@@ -115,6 +96,7 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
 
   const assetEntry = assets.find((a) => a.path === path);
   const currentStatus: AssetStatus = assetEntry?.status ?? 'vanilla';
+  const modelListId = `item-def-models-${itemId}`;
 
   const availableModelRefs = useMemo(
     () =>
@@ -137,11 +119,70 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
     [readAssetData]
   );
 
+  const serializeCurrent = useCallback((): string => {
+    if (rawMode) return rawText;
+    if (legacyOverrideMode) {
+      return JSON.stringify({ ...legacyDoc, overrides: legacyOverrides }, null, 2);
+    }
+    return JSON.stringify(data, null, 2);
+  }, [rawMode, rawText, legacyOverrideMode, legacyDoc, legacyOverrides, data]);
+
+  const restoreSnapshot = useCallback(
+    (json: string) => {
+      setRawText(json);
+      try {
+        const parsed = JSON.parse(json) as Record<string, unknown>;
+        if (legacyOverrideMode) {
+          setLegacyDoc(parsed);
+          setLegacyOverrides(Array.isArray(parsed.overrides) ? (parsed.overrides as LegacyModelOverride[]) : []);
+        } else {
+          setData(parsed as ItemDefinitionJson);
+        }
+      } catch {
+        setRawMode(true);
+      }
+    },
+    [legacyOverrideMode]
+  );
+
+  const pushHistory = useCallback(() => {
+    const snap = serializeCurrent();
+    setUndoStack((prev) => [...prev.slice(-49), snap]);
+    setRedoStack([]);
+  }, [serializeCurrent]);
+
+  const undo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setRedoStack((r) => [...r, serializeCurrent()]);
+      restoreSnapshot(last);
+      return prev.slice(0, -1);
+    });
+  }, [serializeCurrent, restoreSnapshot]);
+
+  const redo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setUndoStack((u) => [...u, serializeCurrent()]);
+      restoreSnapshot(last);
+      return prev.slice(0, -1);
+    });
+  }, [serializeCurrent, restoreSnapshot]);
+
+  useEffect(() => {
+    registerUndoRedo({ undo, redo });
+    return () => registerUndoRedo({});
+  }, [undo, redo, registerUndoRedo]);
+
   useEffect(() => {
     let cancelled = false;
     setMissing(false);
     setRawMode(false);
-    setActiveBranchIdx(0);
+    setSelectedPath([]);
+    setUndoStack([]);
+    setRedoStack([]);
     void readAssetData(path).then((bin) => {
       if (cancelled) return;
       if (!bin) {
@@ -151,9 +192,17 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
       const text = new TextDecoder().decode(bin.data);
       setRawText(text);
       try {
-        const parsed = JSON.parse(text) as ItemDefinitionJson;
-        savedSnapRef.current = { raw: text, pretty: JSON.stringify(parsed, null, 2) };
-        setData(parsed);
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        if (legacyOverrideMode) {
+          const ov = Array.isArray(parsed.overrides) ? (parsed.overrides as LegacyModelOverride[]) : [];
+          setLegacyDoc(parsed);
+          setLegacyOverrides(ov);
+          savedSnapRef.current = { raw: text, pretty: JSON.stringify({ ...parsed, overrides: ov }, null, 2) };
+        } else {
+          const def = parsed as ItemDefinitionJson;
+          savedSnapRef.current = { raw: text, pretty: JSON.stringify(def, null, 2) };
+          setData(def);
+        }
       } catch {
         savedSnapRef.current = { raw: text, pretty: '{}' };
         setRawMode(true);
@@ -162,36 +211,69 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
     return () => {
       cancelled = true;
     };
-  }, [path, readAssetData]);
+  }, [path, legacyOverrideMode, readAssetData]);
 
-  const branches = useMemo(() => extractBranches(data.model), [data.model]);
-  const isComposite = (data.model?.type ?? '').replace(/^minecraft:/, '') === 'composite';
-  const previewRefs = useMemo(() => {
-    if (isComposite) return branches.map((b) => b.modelRef);
-    const chosen = branches[activeBranchIdx] ?? branches[0];
-    return chosen ? [chosen.modelRef] : [];
-  }, [branches, isComposite, activeBranchIdx]);
+  // Live State Simulation
+  const simResult = useMemo(() => {
+    if (legacyOverrideMode) {
+      const evalRes = evaluateLegacyOverrides(legacyOverrides, fallbackModelRef, simState);
+      return {
+        resolvedModels: [evalRes.resolvedModel],
+        activePaths: new Set<string>(),
+        activeLegacyIdx: evalRes.activeIndex,
+      };
+    }
+    const res = evaluateItemModelTree(data.model, simState);
+    return { ...res, activeLegacyIdx: -1 };
+  }, [legacyOverrideMode, legacyOverrides, fallbackModelRef, data.model, simState]);
 
-  // Build Three.js preview resolving referenced model(s)
+  const previewRefs = simResult.resolvedModels;
+
+  // Automatic /give Test Command
+  const testCommand = useMemo(() => {
+    if (legacyOverrideMode) {
+      const ov = legacyOverrides[simResult.activeLegacyIdx] ?? legacyOverrides[0];
+      const hints = ov?.predicate
+        ? {
+            cmdFloat: ov.predicate.custom_model_data,
+            damage: ov.predicate.damage !== undefined ? Math.round(ov.predicate.damage * 1561) : undefined,
+          }
+        : {
+            cmdFloat: simState.customModelDataFloat || undefined,
+            damage: simState.damagePercent > 0 ? Math.round((simState.damagePercent / 100) * 1561) : undefined,
+          };
+      return generateGiveCommand(itemId, packFormat, hints);
+    }
+    const hints = deriveRuleCommandHints(data.model, selectedPath, simState);
+    return generateGiveCommand(itemId, packFormat, hints);
+  }, [legacyOverrideMode, legacyOverrides, simResult.activeLegacyIdx, data.model, selectedPath, simState, itemId, packFormat]);
+
+  const handleCopyCommand = () => {
+    void navigator.clipboard?.writeText(testCommand);
+    setCopiedCmd(true);
+    setTimeout(() => setCopiedCmd(false), 1600);
+  };
+
+  // Three.js live 3D preview
   useEffect(() => {
     const container = mountRef.current;
-    if (!container || rawMode) return;
+    if (!container || rawMode || !showPreview3D) return;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0e0e10);
-    const w = container.clientWidth || 360;
-    const h = container.clientHeight || 320;
+    const w = Math.max(200, container.clientWidth);
+    const h = Math.max(180, container.clientHeight);
     const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
     camera.position.set(0, 0, 2.75);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(w, h);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0xffffff, 0.74));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.78));
     const dir = new THREE.DirectionalLight(0xffffff, 0.85);
     dir.position.set(3, 4, 3);
     scene.add(dir);
@@ -205,56 +287,50 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
     scene.add(orbit);
     orbitRef.current = orbit;
 
-    let disposed = false;
-    const sharedTexCache = new Map<string, THREE.CanvasTexture | null>();
+    let cancelled = false;
     const disposes: (() => void)[] = [];
+    const sharedTexCache = new Map<string, THREE.CanvasTexture | null>();
 
-    const populate = async () => {
-      let missingFaces = 0;
+    void (async () => {
+      let missingTex = 0;
       for (const ref of previewRefs) {
-        if (disposed) break;
+        if (!ref) continue;
         const modelPath = normalizeModelRef(ref);
         const resolved = await resolveModelChain(modelPath, readJsonByPath);
-        if (disposed) break;
+        if (cancelled) return;
         const built = await buildThreeModelGroup(resolved, readAssetData, {
           textureCache: sharedTexCache,
-          isDisposed: () => disposed,
+          isDisposed: () => cancelled,
         });
-        if (disposed) {
+        if (cancelled) {
           built.dispose();
-          break;
+          return;
         }
-        disposes.push(built.dispose);
-        missingFaces += built.unresolvedCount;
+        missingTex += built.unresolvedCount;
         orbit.add(built.group);
+        disposes.push(built.dispose);
       }
-      if (!disposed) setUnresolvedCount(missingFaces);
-    };
-
-    void populate();
-
-    let raf = 0;
-    const tick = () => {
-      if (disposed) return;
-      raf = requestAnimationFrame(tick);
-      renderer.render(scene, camera);
-    };
-    tick();
+      if (!cancelled) setUnresolvedCount(missingTex);
+    })();
 
     const ro = new ResizeObserver(() => {
-      if (!container || disposed) return;
-      const nw = container.clientWidth;
-      const nh = container.clientHeight;
-      if (nw > 0 && nh > 0) {
-        camera.aspect = nw / nh;
-        camera.updateProjectionMatrix();
-        renderer.setSize(nw, nh);
-      }
+      const nw = Math.max(120, container.clientWidth);
+      const nh = Math.max(120, container.clientHeight);
+      camera.aspect = nw / nh;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nw, nh);
     });
     ro.observe(container);
 
+    let raf = 0;
+    const renderLoop = () => {
+      raf = requestAnimationFrame(renderLoop);
+      renderer.render(scene, camera);
+    };
+    renderLoop();
+
     return () => {
-      disposed = true;
+      cancelled = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
       disposes.forEach((fn) => fn());
@@ -262,10 +338,154 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
       sharedTexCache.clear();
       renderer.dispose();
     };
-  }, [previewRefs, rawMode, readAssetData, readJsonByPath]);
+  }, [previewRefs, rawMode, showPreview3D, readAssetData, readJsonByPath]);
+
+  const handleUpdateNode = useCallback(
+    (targetPath: NodePath, nextNode: ItemModelNode) => {
+      pushHistory();
+      setData((prev) => ({
+        ...prev,
+        model: targetPath.length === 0 ? nextNode : setNodeAtPath(prev.model ?? createDefaultNode('minecraft:model', fallbackModelRef), targetPath, nextNode),
+      }));
+    },
+    [pushHistory, fallbackModelRef]
+  );
+
+  const handleNodeContextMenu = useCallback(
+    (e: React.MouseEvent, targetPath: NodePath, node: ItemModelNode) => {
+      const canDuplicateOrDelete =
+        targetPath.length >= 2 &&
+        typeof targetPath[targetPath.length - 1] === 'number' &&
+        (targetPath[targetPath.length - 2] === 'models');
+
+      const items: ContextMenuItem[] = [
+        {
+          label: 'Wrap In',
+          icon: 'layers',
+          submenu: [
+            {
+              label: 'Boolean Condition',
+              action: () => {
+                pushHistory();
+                setData((prev) => ({
+                  ...prev,
+                  model: wrapNodeAtPath(
+                    prev.model ?? createDefaultNode('minecraft:model', fallbackModelRef),
+                    targetPath,
+                    'minecraft:condition',
+                    fallbackModelRef
+                  ),
+                }));
+              },
+            },
+            {
+              label: 'Select / Switch',
+              action: () => {
+                pushHistory();
+                setData((prev) => ({
+                  ...prev,
+                  model: wrapNodeAtPath(
+                    prev.model ?? createDefaultNode('minecraft:model', fallbackModelRef),
+                    targetPath,
+                    'minecraft:select',
+                    fallbackModelRef
+                  ),
+                }));
+              },
+            },
+            {
+              label: 'Range Dispatch',
+              action: () => {
+                pushHistory();
+                setData((prev) => ({
+                  ...prev,
+                  model: wrapNodeAtPath(
+                    prev.model ?? createDefaultNode('minecraft:model', fallbackModelRef),
+                    targetPath,
+                    'minecraft:range_dispatch',
+                    fallbackModelRef
+                  ),
+                }));
+              },
+            },
+            {
+              label: 'Composite',
+              action: () => {
+                pushHistory();
+                setData((prev) => ({
+                  ...prev,
+                  model: wrapNodeAtPath(
+                    prev.model ?? createDefaultNode('minecraft:model', fallbackModelRef),
+                    targetPath,
+                    'minecraft:composite',
+                    fallbackModelRef
+                  ),
+                }));
+              },
+            },
+          ],
+        },
+        {
+          label: 'Change Type',
+          icon: 'sliders',
+          submenu: NODE_TYPE_OPTIONS.map((opt) => ({
+            label: opt.label,
+            action: () => handleUpdateNode(targetPath, createDefaultNode(opt.id, fallbackModelRef)),
+          })),
+        },
+        ...(canDuplicateOrDelete
+          ? [
+              {
+                label: 'Duplicate Layer',
+                icon: 'copy' as const,
+                action: () => {
+                  const parentPath = targetPath.slice(0, -2);
+                  const idx = targetPath[targetPath.length - 1] as number;
+                  pushHistory();
+                  setData((prev) => {
+                    const copyNode = JSON.parse(JSON.stringify(node)) as ItemModelNode;
+                    const parentNode = parentPath.reduce<unknown>(
+                      (acc, seg) => (acc && typeof acc === 'object' ? (acc as Record<string | number, unknown>)[seg] : undefined),
+                      prev.model
+                    ) as ItemModelNode | undefined;
+                    if (!parentNode?.models) return prev;
+                    const nextModels = [...parentNode.models];
+                    nextModels.splice(idx + 1, 0, copyNode);
+                    return {
+                      ...prev,
+                      model: setNodeAtPath(prev.model!, parentPath, { ...parentNode, models: nextModels }),
+                    };
+                  });
+                },
+              },
+            ]
+          : []),
+        { divider: true },
+        {
+          label: 'Reset Node to Static Model',
+          icon: 'refresh',
+          action: () => handleUpdateNode(targetPath, createDefaultNode('minecraft:model', fallbackModelRef)),
+        },
+        ...(assetEntry?.edited
+          ? [
+              {
+                label: 'Reset File to Vanilla',
+                icon: 'trash' as const,
+                danger: true,
+                action: () => void resetAssetToVanilla([path]),
+              },
+            ]
+          : []),
+      ];
+
+      setCtxMenu({ x: e.clientX, y: e.clientY, items });
+    },
+    [pushHistory, fallbackModelRef, handleUpdateNode, assetEntry?.edited, resetAssetToVanilla, path]
+  );
 
   const handleCloneApply = async (payload: CloneSelectionPayload) => {
     const text = new TextDecoder().decode(payload.data);
+    pushHistory();
     if (payload.action === 'save-now') {
       await saveAssetEdit(path, text, { markStatus: 'completed', mimeType: 'application/json' });
       refreshTextValidation(path, text);
@@ -276,73 +496,136 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
         savedSnapRef.current = { raw: text, pretty: text };
       }
     }
-    setRawText(text);
-    try {
-      setData(JSON.parse(text) as ItemDefinitionJson);
-    } catch {
-      setRawMode(true);
-    }
+    restoreSnapshot(text);
     pushToast(`Cloned ${payload.sourcePath.split('/').pop()}.`, 'success');
   };
 
   const handleSave = async (): Promise<boolean> => {
-    const out = rawMode ? rawText : JSON.stringify(data, null, 2);
+    const out = serializeCurrent();
     try {
-      const parsed = JSON.parse(out) as ItemDefinitionJson;
+      const parsed = JSON.parse(out);
       savedSnapRef.current = { raw: out, pretty: JSON.stringify(parsed, null, 2) };
     } catch {
       pushToast('Invalid JSON syntax.', 'error');
       return false;
     }
-    await saveAssetEdit(path, out, { mimeType: 'application/json' });
+    await saveAssetEdit(path, out, { markStatus: currentStatus === 'completed' ? 'completed' : 'wip', mimeType: 'application/json' });
     refreshTextValidation(path, out);
     setRawText(out);
     pushToast(`Saved ${path.split('/').pop()}.`, 'success');
     return true;
   };
 
-  const isDirty = !missing && (rawMode ? rawText !== savedSnapRef.current.raw : JSON.stringify(data, null, 2) !== savedSnapRef.current.pretty);
+  const handleConvertLegacyToModern = async () => {
+    const targetPath = `assets/minecraft/items/${itemId}.json`;
+    const converted = convertLegacyOverridesToItemDef(legacyOverrides, fallbackModelRef);
+    const out = JSON.stringify(converted, null, 2);
+    await saveAssetEdit(targetPath, out, { markStatus: 'wip', mimeType: 'application/json' });
+    refreshTextValidation(targetPath, out);
+    pushToast(`Converted to 1.21.4+ definition: ${targetPath}`, 'success');
+    setActivePath(targetPath);
+  };
+
+  const currentSerialized = serializeCurrent();
+  const isDirty =
+    !missing &&
+    (rawMode
+      ? rawText !== savedSnapRef.current.raw
+      : currentSerialized !== savedSnapRef.current.pretty);
   useEditorDirtyGuard(path, isDirty, handleSave);
 
-  const handleFormatJson = () => {
+  const jsonError = useMemo(() => {
+    if (!rawMode) return null;
     try {
-      const formatted = JSON.stringify(JSON.parse(rawText), null, 2);
-      setRawText(formatted);
-    } catch {
-      pushToast('Cannot format invalid JSON.', 'error');
+      JSON.parse(rawText);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Invalid JSON syntax';
     }
-  };
+  }, [rawMode, rawText]);
 
   if (missing) {
     return (
       <EmptyState
         title="Item definition not loaded"
-        message={`No client item definition file found at ${path}.`}
+        message={`No item definition found at ${path}. Load a 1.21.4+ Minecraft .jar or create one in Project Settings.`}
       />
     );
   }
 
-  const defType = data.model?.type ?? 'minecraft:model';
-  const isSimpleModel = defType === 'minecraft:model' || defType === 'model';
-  const tints = Array.isArray(data.model?.tints) ? data.model!.tints : [];
-
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]">
-      <div className="h-9 px-2.5 shrink-0 flex items-center justify-between gap-2 bg-[var(--bg-panel)] border-b border-[var(--border)]">
-        <div className="min-w-0 flex items-center gap-2 overflow-hidden">
-          <span className="font-mono-tech text-[10px] px-1.5 py-0.5 bg-[var(--bg-elevated)] border border-[var(--border)] text-[var(--accent)] rounded-[2px] shrink-0">
-            ITEM DEF
-          </span>
+    <div
+      className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <datalist id={modelListId}>
+        {availableModelRefs.map((ref) => (
+          <option key={ref} value={ref} />
+        ))}
+      </datalist>
+
+      {/* Top Toolbar */}
+      <div className="min-h-9 py-1 px-2.5 shrink-0 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-panel)] border-b border-[var(--border)]">
+        <div className="flex items-center gap-2 min-w-0">
+          {onBackToModel3D && (
+            <ToolButton size="xs" variant="ghost" onClick={onBackToModel3D}>
+              <PixelIcon name="arrow-left" size={16} />
+              3D Model
+            </ToolButton>
+          )}
           <span className="font-mono-tech text-[11px] text-[var(--text-secondary)] truncate">
             {path}
           </span>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {rawMode && (
-            <ToolButton size="xs" variant="ghost" onClick={handleFormatJson}>
-              Format JSON
-            </ToolButton>
-          )}
+
+        <div className="flex items-center gap-1 shrink-0">
+          <ToolButton size="xs" variant="ghost" disabled={undoStack.length === 0} onClick={undo} title="Undo (Ctrl+Z)">
+            <PixelIcon name="undo" size={16} />
+          </ToolButton>
+          <ToolButton size="xs" variant="ghost" disabled={redoStack.length === 0} onClick={redo} title="Redo (Ctrl+Y)">
+            <PixelIcon name="redo" size={16} />
+          </ToolButton>
+          <ToolButton
+            size="xs"
+            active={!rawMode}
+            onClick={() => {
+              if (rawMode) {
+                try {
+                  const parsed = JSON.parse(rawText) as Record<string, unknown>;
+                  if (legacyOverrideMode) {
+                    setLegacyDoc(parsed);
+                    setLegacyOverrides(Array.isArray(parsed.overrides) ? (parsed.overrides as LegacyModelOverride[]) : []);
+                  } else {
+                    setData(parsed as ItemDefinitionJson);
+                  }
+                  setRawMode(false);
+                } catch {
+                  pushToast('Fix JSON syntax errors before returning to Visual mode.', 'error');
+                }
+              }
+            }}
+          >
+            Visual
+          </ToolButton>
+          <ToolButton
+            size="xs"
+            active={rawMode}
+            onClick={() => {
+              if (!rawMode) setRawText(serializeCurrent());
+              setRawMode(true);
+            }}
+          >
+            <PixelIcon name="code" size={16} />
+            Raw JSON
+          </ToolButton>
+          <ToolButton size="xs" active={showPreview3D} onClick={() => setShowPreview3D((v) => !v)}>
+            <PixelIcon name="cube" size={16} />
+            3D
+          </ToolButton>
+          <ToolButton size="xs" variant="ghost" onClick={() => setShowCloneModal(true)}>
+            <PixelIcon name="copy" size={16} />
+            Clone
+          </ToolButton>
           <select
             value={currentStatus}
             onChange={(e) => void setAssetStatuses([path], e.target.value as AssetStatus)}
@@ -355,220 +638,327 @@ export const ItemDefinitionEditor: React.FC<{ path: string }> = ({ path }) => {
           </select>
           {assetEntry?.edited && (
             <ToolButton size="xs" variant="ghost" onClick={() => void resetAssetToVanilla([path])}>
-              Reset
+              <PixelIcon name="refresh" size={16} />
             </ToolButton>
           )}
-          <ToolButton size="xs" variant="ghost" onClick={() => setShowCloneModal(true)}>
-            <PixelIcon name="copy" size={16} />
-            Clone From...
-          </ToolButton>
-          <ToolButton
-            size="xs"
-            active={rawMode}
-            onClick={() => {
-              if (!rawMode) setRawText(JSON.stringify(data, null, 2));
-              else {
-                try {
-                  setData(JSON.parse(rawText));
-                } catch {
-                  pushToast('Fix JSON syntax first.', 'error');
-                  return;
-                }
-              }
-              setRawMode((v) => !v);
-            }}
-          >
-            <PixelIcon name="code" size={16} />
-            Raw JSON
-          </ToolButton>
           <ToolButton size="xs" variant="primary" onClick={() => void handleSave()}>
             <PixelIcon name="save" size={16} />
-            Save
+            {isDirty ? 'Save *' : 'Save'}
           </ToolButton>
         </div>
       </div>
 
-      {rawMode ? (
-        <textarea
-          value={rawText}
-          onChange={(e) => setRawText(e.target.value)}
-          spellCheck={false}
-          className="flex-1 w-full p-3 font-mono-tech text-xs bg-[var(--bg-canvas)] text-[var(--text-primary)] outline-none resize-none"
-        />
-      ) : (
-        <div className="flex-1 min-h-0 flex">
-          {/* Live 3D Preview */}
-          <div className="flex-1 min-w-0 flex flex-col relative bg-[#0e0e10]">
-            <div
-              ref={mountRef}
-              onPointerDown={(e) => {
-                dragRef.current = { x: e.clientX, y: e.clientY };
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                if (!dragRef.current || !orbitRef.current) return;
-                const dx = e.clientX - dragRef.current.x;
-                const dy = e.clientY - dragRef.current.y;
-                dragRef.current = { x: e.clientX, y: e.clientY };
-                rotRef.current.y += dx * 0.012;
-                rotRef.current.x = Math.max(-1.4, Math.min(1.4, rotRef.current.x + dy * 0.012));
-                orbitRef.current.rotation.set(rotRef.current.x, rotRef.current.y, 0);
-              }}
-              onPointerUp={() => { dragRef.current = null; }}
-              className="flex-1 min-h-0 cursor-grab active:cursor-grabbing"
-            />
-            {previewRefs.length === 0 && (
-              <div className="absolute bottom-2 left-2 px-2 py-1 bg-[var(--bg-panel)] border border-[var(--border-strong)] font-mono-tech text-[10px] text-[var(--text-muted)]">
-                No static model reference in this definition ({defType}).
-              </div>
-            )}
-            {unresolvedCount > 0 && (
-              <div className="absolute bottom-2 right-2 px-2 py-1 bg-[var(--bg-panel)] border border-[var(--border-strong)] font-mono-tech text-[10px] text-[var(--warning)]">
-                {unresolvedCount} unresolved face(s) — wireframe shown.
-              </div>
-            )}
-            {!isComposite && branches.length > 1 && (
-              <div className="p-2 bg-[var(--bg-panel)] border-t border-[var(--border)] flex flex-wrap gap-1">
-                {branches.map((b, idx) => (
-                  <ToolButton
-                    key={`${b.label}-${idx}`}
-                    size="xs"
-                    active={activeBranchIdx === idx}
-                    onClick={() => setActiveBranchIdx(idx)}
-                  >
-                    {b.label}
-                  </ToolButton>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Right Inspector */}
-          <aside className="w-[320px] shrink-0 h-full overflow-auto bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-4 divide-y divide-[var(--border)]">
-            <div className="flex flex-col gap-2">
-              <span className="inspector-heading">Definition Type</span>
-              <select
-                value={defType}
-                onChange={(e) => {
-                  const nextType = e.target.value;
-                  setData((prev) => ({
-                    ...prev,
-                    model: {
-                      ...prev.model,
-                      type: nextType,
-                      ...(nextType === 'minecraft:model' && !prev.model?.model
-                        ? { model: branches[0]?.modelRef ?? 'minecraft:block/stone' }
-                        : {}),
-                    },
-                  }));
-                }}
-                className="h-7 px-2 font-mono-tech text-[11px] bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px]"
-              >
-                {ITEM_DEF_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {isSimpleModel ? (
-              <div className="pt-3 flex flex-col gap-2">
-                <span className="inspector-heading">Target Model</span>
-                <div className="flex items-center gap-1">
-                  <input
-                    list="packitup-item-model-refs"
-                    value={data.model?.model ?? ''}
-                    onChange={(e) =>
-                      setData((prev) => ({
-                        ...prev,
-                        model: { ...prev.model, type: 'minecraft:model', model: e.target.value },
-                      }))
-                    }
-                    className="flex-1 min-w-0 h-7 px-2 font-mono-tech text-[11px] bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
-                  />
-                  {data.model?.model && (
-                    <ToolButton
-                      size="xs"
-                      title="Open model in 3D Editor"
-                      onClick={() => setActivePath(normalizeModelRef(data.model!.model!))}
-                    >
-                      <PixelIcon name="external" size={16} />
-                    </ToolButton>
-                  )}
-                </div>
-                <datalist id="packitup-item-model-refs">
-                  {availableModelRefs.slice(0, 600).map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
-
-                <div className="mt-2 flex flex-col gap-1.5">
-                  <span className="inspector-heading">Tints ({tints.length})</span>
-                  {tints.length === 0 ? (
-                    <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">None</span>
-                  ) : (
-                    tints.map((t, idx) => (
-                      <div
-                        key={idx}
-                        className="px-2 py-1 bg-[var(--bg-elevated)] border border-[var(--border)] font-mono-tech text-[10px] text-[var(--text-secondary)] truncate"
-                      >
-                        {JSON.stringify(t)}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="pt-3 flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <span className="inspector-heading">Referenced Models ({branches.length})</span>
-                  <ToolButton size="xs" variant="ghost" onClick={() => { setRawText(JSON.stringify(data, null, 2)); setRawMode(true); }}>
-                    Edit JSON
-                  </ToolButton>
-                </div>
-                {branches.map((b, idx) => (
-                  <div
-                    key={`${b.label}-${idx}`}
-                    className="p-2 bg-[var(--bg-elevated)] border border-[var(--border)] flex items-center gap-2"
-                  >
-                    <span className="font-mono-tech text-[10px] text-[var(--accent)] shrink-0">
-                      {b.label}
-                    </span>
-                    <span className="flex-1 min-w-0 font-mono-tech text-[10px] text-[var(--text-primary)] truncate" title={b.modelRef}>
-                      {b.modelRef}
-                    </span>
-                    <ToolButton
-                      size="xs"
-                      variant="ghost"
-                      title={`Open ${b.modelRef}`}
-                      onClick={() => setActivePath(normalizeModelRef(b.modelRef))}
-                    >
-                      <PixelIcon name="external" size={16} />
-                    </ToolButton>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="pt-3 flex flex-col gap-2.5">
-              <span className="inspector-heading">Flags</span>
-              <ToggleSwitch
-                checked={data.hand_animation_on_swap ?? true}
-                onChange={(val) => setData((prev) => ({ ...prev, hand_animation_on_swap: val }))}
-                label="Hand animation on swap"
-              />
-              <ToggleSwitch
-                checked={Boolean(data.oversized_in_gui)}
-                onChange={(val) => setData((prev) => ({ ...prev, oversized_in_gui: val }))}
-                label="Oversized in GUI"
-              />
-            </div>
-          </aside>
+      {/* Legacy Pre-1.21.4 Banner */}
+      {isLegacyPack && (
+        <div className="px-3 py-1.5 shrink-0 flex flex-wrap items-center justify-between gap-2 bg-[var(--accent-muted)] border-b border-[var(--accent)]/40 text-[10px]">
+          <span className="text-[var(--text-primary)]">
+            Legacy <span className="font-mono-tech">overrides</span> mode (project <span className="font-mono-tech">pack_format {packFormat}</span> &lt; 46).
+            {legacyOverrideMode ? ' Editing models/item/*.json predicate overrides.' : ' Viewing 1.21.4+ definition format.'}
+          </span>
+          {legacyOverrideMode && (
+            <ToolButton size="xs" variant="primary" onClick={() => void handleConvertLegacyToModern()}>
+              Save as 1.21.4+ items/{itemId}.json
+            </ToolButton>
+          )}
         </div>
       )}
+
+      {/* Live "Simulate State" Bar */}
+      {!rawMode && (
+        <div className="px-3 py-1.5 shrink-0 flex flex-wrap items-center gap-3 bg-[#121214] border-b border-[#2e2e33] text-[10px] font-mono-tech">
+          <span className="text-[var(--accent)] uppercase tracking-wider">Simulate</span>
+          <label className="flex items-center gap-1 text-[var(--text-muted)]">
+            <span>STR</span>
+            <input
+              type="text"
+              value={simState.customModelDataString}
+              placeholder="frostblade"
+              onChange={(e) => setSimState((s) => ({ ...s, customModelDataString: e.target.value }))}
+              className="w-24 h-5 px-1.5 bg-[#18181b] border border-[#2e2e33] rounded-[2px] text-[var(--text-primary)]"
+            />
+          </label>
+          <label className="flex items-center gap-1 text-[var(--text-muted)]">
+            <span>NUM</span>
+            <input
+              type="number"
+              step={1}
+              value={simState.customModelDataFloat}
+              onChange={(e) => setSimState((s) => ({ ...s, customModelDataFloat: Number(e.target.value) || 0 }))}
+              className="w-14 h-5 px-1 bg-[#18181b] border border-[#2e2e33] rounded-[2px] text-[var(--text-primary)]"
+            />
+          </label>
+          <label className="flex items-center gap-1 text-[var(--text-muted)]">
+            <span>DMG</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={simState.damagePercent}
+              onChange={(e) => setSimState((s) => ({ ...s, damagePercent: Number(e.target.value) }))}
+              className="studio-slider w-16"
+            />
+            <span className="w-7 text-[var(--text-primary)]">{simState.damagePercent}%</span>
+          </label>
+          <select
+            value={simState.displayContext}
+            onChange={(e) => setSimState((s) => ({ ...s, displayContext: e.target.value }))}
+            className="h-5 px-1 bg-[#18181b] border border-[#2e2e33] rounded-[2px] text-[var(--text-primary)]"
+            title="Simulated display_context"
+          >
+            {DISPLAY_CONTEXT_VALUES.map((ctx) => (
+              <option key={ctx} value={ctx}>{ctx}</option>
+            ))}
+          </select>
+          <ToggleSwitch
+            checked={simState.usingItem}
+            onChange={(v) => setSimState((s) => ({ ...s, usingItem: v }))}
+            label="Using"
+          />
+          <ToggleSwitch
+            checked={simState.customModelDataFlag}
+            onChange={(v) => setSimState((s) => ({ ...s, customModelDataFlag: v }))}
+            label="Flag"
+          />
+          <ToggleSwitch
+            checked={simState.broken}
+            onChange={(v) => setSimState((s) => ({ ...s, broken: v }))}
+            label="Broken"
+          />
+          <ToolButton
+            size="xs"
+            variant="ghost"
+            onClick={() => setSimState(DEFAULT_SIMULATION_STATE)}
+          >
+            Reset Sim
+          </ToolButton>
+        </div>
+      )}
+
+      {/* Main Split Work Area */}
+      <div className="flex-1 min-h-0 flex">
+        {rawMode ? (
+          <div className="flex-1 min-h-0 flex flex-col">
+            {jsonError && (
+              <div className="px-3 py-1 bg-[var(--danger-muted)] border-b border-[var(--danger)]/50 text-[10px] font-mono-tech text-[var(--danger)]">
+                JSON Error: {jsonError}
+              </div>
+            )}
+            <textarea
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              spellCheck={false}
+              className="flex-1 p-3 bg-[#0e0e10] font-mono-tech text-xs text-[var(--text-primary)] outline-none resize-none leading-relaxed"
+            />
+          </div>
+        ) : (
+          <>
+            {/* Visual Rule Tree Pane */}
+            <div className="flex-1 min-w-0 min-h-0 overflow-auto p-3 flex flex-col gap-3 bg-[#0e0e10]">
+              {!legacyOverrideMode && (
+                <div className="px-3 py-2 bg-[var(--bg-panel)] border border-[var(--border)] rounded-[2px] flex flex-wrap items-center justify-between gap-3">
+                  <span className="inspector-heading">Root Item Properties</span>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <ToggleSwitch
+                      checked={data.hand_animation_on_swap !== false}
+                      onChange={(v) => {
+                        pushHistory();
+                        setData((prev) => ({ ...prev, hand_animation_on_swap: v }));
+                      }}
+                      label="hand_animation_on_swap"
+                    />
+                    <ToggleSwitch
+                      checked={Boolean(data.oversized_in_gui)}
+                      onChange={(v) => {
+                        pushHistory();
+                        setData((prev) => ({ ...prev, oversized_in_gui: v }));
+                      }}
+                      label="oversized_in_gui"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {legacyOverrideMode ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="inspector-heading">
+                      Legacy Model Overrides ({legacyOverrides.length})
+                    </span>
+                    <ToolButton
+                      size="xs"
+                      variant="primary"
+                      onClick={() => {
+                        pushHistory();
+                        setLegacyOverrides((prev) => [
+                          ...prev,
+                          {
+                            predicate: { custom_model_data: prev.length + 1 },
+                            model: fallbackModelRef,
+                          },
+                        ]);
+                      }}
+                    >
+                      <PixelIcon name="plus" size={16} />
+                      Add Override
+                    </ToolButton>
+                  </div>
+
+                  {legacyOverrides.length === 0 ? (
+                    <div className="p-4 border border-dashed border-[var(--border-strong)] text-center text-[11px] text-[var(--text-muted)]">
+                      No predicate overrides yet. Click Add Override to route custom_model_data, damage, or pull states.
+                    </div>
+                  ) : (
+                    legacyOverrides.map((ov, idx) => {
+                      const isMatch = simResult.activeLegacyIdx === idx;
+                      const predKey = Object.keys(ov.predicate ?? {})[0] ?? 'custom_model_data';
+                      const predVal = ov.predicate?.[predKey] ?? 1;
+                      return (
+                        <div
+                          key={idx}
+                          className={`p-2.5 bg-[var(--bg-panel)] border rounded-[2px] flex flex-wrap items-center gap-2 ${
+                            isMatch ? 'border-[#3ea66b]' : 'border-[var(--border)]'
+                          }`}
+                        >
+                          <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">#{idx + 1}</span>
+                          <select
+                            value={predKey}
+                            onChange={(e) => {
+                              pushHistory();
+                              const nextKey = e.target.value;
+                              setLegacyOverrides((prev) =>
+                                prev.map((it, i) => (i === idx ? { ...it, predicate: { [nextKey]: predVal } } : it))
+                              );
+                            }}
+                            className="h-6 px-1.5 text-[10px] font-mono-tech bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
+                          >
+                            {LEGACY_PREDICATE_KEYS.map((k) => (
+                              <option key={k} value={k}>{k}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            step={predKey === 'custom_model_data' ? 1 : 0.05}
+                            value={predVal}
+                            onChange={(e) => {
+                              pushHistory();
+                              const nextVal = Number(e.target.value) || 0;
+                              setLegacyOverrides((prev) =>
+                                prev.map((it, i) => (i === idx ? { ...it, predicate: { [predKey]: nextVal } } : it))
+                              );
+                            }}
+                            className="w-20 h-6 px-1.5 text-[10px] font-mono-tech bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
+                          />
+                          <input
+                            type="text"
+                            list={modelListId}
+                            value={ov.model}
+                            onChange={(e) => {
+                              pushHistory();
+                              const val = e.target.value;
+                              setLegacyOverrides((prev) =>
+                                prev.map((it, i) => (i === idx ? { ...it, model: val } : it))
+                              );
+                            }}
+                            className="flex-1 min-w-[160px] h-6 px-2 text-[10px] font-mono-tech bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
+                          />
+                          {isMatch && (
+                            <span className="font-mono-tech text-[9px] px-1 bg-[#3ea66b]/20 text-[#3ea66b] border border-[#3ea66b]/50 rounded-[2px]">
+                              ACTIVE
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              pushHistory();
+                              setLegacyOverrides((prev) => prev.filter((_, i) => i !== idx));
+                            }}
+                            className="text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                            title="Delete override"
+                          >
+                            <PixelIcon name="trash" size={16} className="scale-75" />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              ) : (
+                <ItemRuleNodeCard
+                  node={data.model ?? createDefaultNode('minecraft:model', fallbackModelRef)}
+                  path={[]}
+                  label="Root Item Model"
+                  activePaths={simResult.activePaths}
+                  selectedPathKey={serializeNodePath(selectedPath)}
+                  modelListId={modelListId}
+                  fallbackModelRef={fallbackModelRef}
+                  onSelectPath={setSelectedPath}
+                  onUpdateNode={handleUpdateNode}
+                  onJumpToModel={(ref) => setActivePath(normalizeModelRef(ref))}
+                  onOpenContextMenu={handleNodeContextMenu}
+                />
+              )}
+            </div>
+
+            {/* Docked On-Demand 3D Preview */}
+            {showPreview3D && (
+              <div className="w-[340px] shrink-0 h-full flex flex-col bg-[#0e0e10] border-l border-[var(--border)]">
+                <div className="h-7 px-2.5 flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-panel)] text-[10px] font-mono-tech">
+                  <span className="text-[var(--text-secondary)]">RESOLVED 3D PREVIEW</span>
+                  {unresolvedCount > 0 && (
+                    <span className="text-[var(--warning)]">{unresolvedCount} missing tex</span>
+                  )}
+                </div>
+                <div
+                  ref={mountRef}
+                  onPointerDown={(e) => {
+                    dragRef.current = { x: e.clientX, y: e.clientY };
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  }}
+                  onPointerMove={(e) => {
+                    if (!dragRef.current || !orbitRef.current) return;
+                    rotRef.current.y += (e.clientX - dragRef.current.x) * 0.01;
+                    rotRef.current.x += (e.clientY - dragRef.current.y) * 0.01;
+                    dragRef.current = { x: e.clientX, y: e.clientY };
+                    orbitRef.current.rotation.set(rotRef.current.x, rotRef.current.y, 0);
+                  }}
+                  onPointerUp={() => {
+                    dragRef.current = null;
+                  }}
+                  className="flex-1 min-h-0 cursor-grab active:cursor-grabbing"
+                />
+                <div className="px-2.5 py-1.5 border-t border-[var(--border)] bg-[var(--bg-panel)] text-[10px] font-mono-tech text-[var(--text-muted)] truncate">
+                  {previewRefs.length > 0 ? previewRefs.join(' + ') : 'Empty / none'}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Automatic /give Test Command Strip */}
+      <div className="h-9 px-3 shrink-0 flex items-center justify-between gap-2 bg-[#121214] border-t border-[#2e2e33]">
+        <span className="text-[10px] font-mono-tech uppercase text-[var(--text-muted)] shrink-0">
+          Test Command
+        </span>
+        <code className="flex-1 min-w-0 px-2 py-1 bg-[#18181b] border border-[#2e2e33] rounded-[2px] font-mono-tech text-[11px] text-[var(--accent)] truncate">
+          {testCommand}
+        </code>
+        <ToolButton size="xs" variant={copiedCmd ? 'primary' : 'ghost'} onClick={handleCopyCommand}>
+          <PixelIcon name={copiedCmd ? 'check' : 'copy'} size={16} />
+          {copiedCmd ? 'Copied' : 'Copy Command'}
+        </ToolButton>
+      </div>
+
       {showCloneModal && (
-        <CloneAssetModal targetPath={path} onApply={handleCloneApply} onClose={() => setShowCloneModal(false)} />
+        <CloneAssetModal
+          targetPath={path}
+          onApply={handleCloneApply}
+          onClose={() => setShowCloneModal(false)}
+        />
+      )}
+
+      {ctxMenu && (
+        <ContextMenu x={ctxMenu.x} y={ctxMenu.y} items={ctxMenu.items} onClose={() => setCtxMenu(null)} />
       )}
     </div>
   );

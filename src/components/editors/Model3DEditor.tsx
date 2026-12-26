@@ -21,6 +21,7 @@ import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
 import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
+import { ItemDefinitionEditor } from './ItemDefinitionEditor';
 
 const DISPLAY_SLOTS: { id: DisplaySlot; label: string }[] = [
   { id: 'firstperson_righthand', label: '1st Person R' },
@@ -50,6 +51,7 @@ const PARENT_PRESETS = [
 
 export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
   const {
+    activeProject,
     assets,
     readAssetData,
     saveAssetEdit,
@@ -64,6 +66,7 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
   const [resolved, setResolved] = useState<ResolvedMinecraftModel | null>(null);
   const [rawMode, setRawMode] = useState(false);
   const [showCloneModal, setShowCloneModal] = useState(false);
+  const [showLegacyOverrides, setShowLegacyOverrides] = useState(false);
   const [rawText, setRawText] = useState('{}');
   const [slot, setSlot] = useState<DisplaySlot>('gui');
   const [previewTransform, setPreviewTransform] = useState(false);
@@ -310,7 +313,21 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
   };
 
   const isDirty = !missing && (rawMode ? rawText !== savedSnapRef.current.raw : JSON.stringify(model, null, 2) !== savedSnapRef.current.pretty);
-  useEditorDirtyGuard(path, isDirty, handleSave);
+  useEditorDirtyGuard(path, !showLegacyOverrides && isDirty, handleSave);
+
+  if (showLegacyOverrides) {
+    return (
+      <ItemDefinitionEditor
+        path={path}
+        legacyOverrideMode
+        onBackToModel3D={() => setShowLegacyOverrides(false)}
+      />
+    );
+  }
+
+  const isLegacyItemModel =
+    path.toLowerCase().includes('/models/item/') &&
+    ((activeProject?.packFormat ?? 46) < 46 || Array.isArray((model as Record<string, unknown>).overrides));
 
   if (missing) {
     return (
@@ -356,6 +373,12 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
             <PixelIcon name="copy" size={16} />
             Clone From...
           </ToolButton>
+          {isLegacyItemModel && (
+            <ToolButton size="xs" onClick={() => setShowLegacyOverrides(true)}>
+              <PixelIcon name="layers" size={16} />
+              Item Overrides
+            </ToolButton>
+          )}
           <ToolButton
             size="xs"
             active={rawMode}

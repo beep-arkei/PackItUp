@@ -1,4 +1,5 @@
 import type { AssetEntry, ValidationIssue } from './types';
+import { validateItemDefinitionJson } from './itemDefinitions';
 
 export function validateJsonText(path: string, rawJson: string): ValidationIssue | null {
   try {
@@ -94,7 +95,14 @@ export function validateAssets(
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const byPath = new Map<string, AssetEntry>();
-  for (const a of assets) byPath.set(a.path, a);
+  const knownModelPaths = new Set<string>();
+  for (const a of assets) {
+    byPath.set(a.path, a);
+    const lower = a.path.replace(/\\/g, '/').toLowerCase();
+    if (lower.includes('/models/') && lower.endsWith('.json')) {
+      knownModelPaths.add(lower);
+    }
+  }
 
   for (const asset of assets) {
     // 1. Texture resolution check (only square block/item textures, supporting vertical animated strips)
@@ -140,8 +148,13 @@ export function validateAssets(
       textContents &&
       textContents.has(asset.path)
     ) {
-      const issue = validateJsonText(asset.path, textContents.get(asset.path)!);
-      if (issue) issues.push(issue);
+      const rawJson = textContents.get(asset.path)!;
+      const issue = validateJsonText(asset.path, rawJson);
+      if (issue) {
+        issues.push(issue);
+      } else if (asset.path.replace(/\\/g, '/').toLowerCase().includes('/items/')) {
+        issues.push(...validateItemDefinitionJson(asset.path, rawJson, knownModelPaths));
+      }
     }
   }
 

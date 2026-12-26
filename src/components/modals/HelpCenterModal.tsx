@@ -86,6 +86,23 @@ const EditorSchematic: React.FC<{ id: EditorMiniGuide['id'] }> = ({ id }) => {
       </svg>
     );
   }
+  if (id === 'items') {
+    return (
+      <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
+        <rect x="6" y="8" width="118" height="58" fill="#18181b" stroke="#2e2e33" />
+        <text x="65" y="25" textAnchor="middle" fill="#d99b38" fontSize="7.5" fontFamily="monospace">SELECT / RANGE</text>
+        <text x="65" y="39" textAnchor="middle" fill="#a1a1aa" fontSize="6.5" fontFamily="monospace">when: "frostblade"</text>
+        <text x="65" y="53" textAnchor="middle" fill="#3ea66b" fontSize="6.5" fontFamily="monospace">→ ACTIVE MODEL</text>
+        <rect x="136" y="8" width="106" height="58" fill="#18181b" stroke="#3ea66b" strokeOpacity="0.7" />
+        <text x="189" y="28" textAnchor="middle" fill="#f4f4f5" fontSize="7" fontFamily="monospace">SIMULATE STATE</text>
+        <text x="189" y="42" textAnchor="middle" fill="#a1a1aa" fontSize="6.5" fontFamily="monospace">CMD · DMG · USING</text>
+        <text x="189" y="55" textAnchor="middle" fill="#3ea66b" fontSize="6.5" fontFamily="monospace">LIVE 3D PREVIEW</text>
+        <rect x="254" y="8" width="100" height="58" fill="#18181b" stroke="#2e2e33" />
+        <text x="304" y="30" textAnchor="middle" fill="#d99b38" fontSize="7.5" fontFamily="monospace">/give @p ...</text>
+        <text x="304" y="46" textAnchor="middle" fill="#71717a" fontSize="6.5" fontFamily="monospace">AUTO-GENERATED</text>
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
       <rect x="6" y="8" width="170" height="58" fill="#18181b" stroke="#2e2e33" />

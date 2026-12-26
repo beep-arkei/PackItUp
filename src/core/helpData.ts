@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'audio' | 'models' | 'navigation';
+  id: 'pixel' | 'audio' | 'models' | 'items' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -76,6 +76,20 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       'Map bitmap Unicode glyphs in font/*.json with ascent/height sliders and live chat previews.',
     ],
     keywords: ['model', '3d', 'blockstate', 'weight', 'lang', 'language', 'tooltip', 'color', 'section', 'splash', 'pack.mcmeta', 'colormap', 'biome', 'font', 'glyph'],
+  },
+  {
+    id: 'items',
+    title: 'Item Model Definitions',
+    shortLabel: 'Item Definitions',
+    summary:
+      'Visual rule tree builder for Minecraft 1.21.4+ assets/minecraft/items/*.json definitions and legacy models/item/*.json overrides with live simulation and /give test commands.',
+    points: [
+      'Build nested rules visually using Static Model (with tints), Select / Switch, Range Dispatch (with auto-sort), Boolean Condition, and Composite nodes.',
+      'Use the Simulate State bar (STR, NUM, DMG, Display Context, Using, Flag, Broken) to highlight the active matching branch and preview the resolved 3D model live.',
+      'Copy the auto-generated /give test command from the bottom strip—automatically formatted for 1.21.4+, 1.20.5–1.21.3, or legacy <1.20.5 syntax.',
+      'On older packs (pack_format < 46), edit models/item/*.json overrides visually and convert them to 1.21.4+ items/*.json in one click.',
+    ],
+    keywords: ['item', 'definition', 'custom_model_data', 'select', 'range_dispatch', 'condition', 'composite', 'tint', 'override', 'give', 'command', 'simulate'],
   },
   {
     id: 'navigation',
