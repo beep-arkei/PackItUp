@@ -15,6 +15,12 @@ import {
   isTitleScreenAssetPath,
   setPendingTitleScreenTab,
 } from '../../../core/titleScreen';
+import {
+  HUD_GUI_STUDIO_PATH,
+  getHudGuiTabForPath,
+  isHudGuiAssetPath,
+  setPendingHudGuiTab,
+} from '../../../core/hudGui';
 import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import { getDesktopBridge, isDesktopApp } from '../../../core/desktopBridge';
 import { ToolButton } from '../../ui/ToolButton';
@@ -766,6 +772,19 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             >
               <PixelIcon name="image" size={16} />
               Open in Title Screen Studio
+            </ToolButton>
+          )}
+          {!isTitleScreenAssetPath(path) && isHudGuiAssetPath(path) && (
+            <ToolButton
+              size="xs"
+              title="Open in HUD & GUI Studio live preview"
+              onClick={() => {
+                setPendingHudGuiTab(getHudGuiTabForPath(path));
+                setActivePath(HUD_GUI_STUDIO_PATH);
+              }}
+            >
+              <PixelIcon name="grid" size={16} />
+              Open in HUD &amp; GUI Studio
             </ToolButton>
           )}
           <ToolButton size="xs" variant="ghost" title="Clone from another Minecraft texture" onClick={() => setShowCloneModal(true)}>

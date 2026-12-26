@@ -103,6 +103,31 @@ const EditorSchematic: React.FC<{ id: EditorMiniGuide['id'] }> = ({ id }) => {
       </svg>
     );
   }
+  if (id === 'hud-gui') {
+    return (
+      <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
+        <rect x="6" y="8" width="118" height="58" fill="#18181b" stroke="#2e2e33" />
+        <rect x="20" y="18" width="90" height="6" fill="#222226" stroke="#7b00ec" />
+        <rect x="20" y="18" width="58" height="6" fill="#7b00ec" />
+        <rect x="20" y="34" width="90" height="4" fill="#3ea66b" fillOpacity="0.6" />
+        <rect x="20" y="44" width="90" height="14" fill="#121214" stroke="#52525b" />
+        <rect x="30" y="43" width="12" height="16" fill="none" stroke="#d99b38" strokeWidth="1.5" />
+        <text x="65" y="65" textAnchor="middle" fill="#71717a" fontSize="5.8" fontFamily="monospace">LIVE HUD SIMULATOR</text>
+        <rect x="136" y="8" width="106" height="58" fill="#18181b" stroke="#2e2e33" />
+        <rect x="150" y="16" width="78" height="36" fill="#121214" stroke="#52525b" />
+        <line x1="164" y1="16" x2="164" y2="52" stroke="#d99b38" strokeDasharray="2,2" />
+        <line x1="214" y1="16" x2="214" y2="52" stroke="#d99b38" strokeDasharray="2,2" />
+        <line x1="150" y1="26" x2="228" y2="26" stroke="#539bf5" strokeDasharray="2,2" />
+        <line x1="150" y1="42" x2="228" y2="42" stroke="#539bf5" strokeDasharray="2,2" />
+        <text x="189" y="62" textAnchor="middle" fill="#a1a1aa" fontSize="6" fontFamily="monospace">18×18 SLOTS &amp; 9-SLICE</text>
+        <rect x="254" y="8" width="100" height="58" fill="#18181b" stroke="#2e2e33" />
+        <rect x="266" y="20" width="32" height="28" fill="#c6c6c6" stroke="#555555" />
+        <rect x="310" y="20" width="32" height="28" fill="#1c1c20" stroke="#3f3f46" />
+        <text x="304" y="37" textAnchor="middle" fill="#d99b38" fontSize="9" fontFamily="monospace">→</text>
+        <text x="304" y="60" textAnchor="middle" fill="#3ea66b" fontSize="6" fontFamily="monospace">DARK MODE GUI</text>
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
       <rect x="6" y="8" width="170" height="58" fill="#18181b" stroke="#2e2e33" />

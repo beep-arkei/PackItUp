@@ -17,7 +17,9 @@ import { PackMcmetaEditor } from '../editors/PackMcmetaEditor';
 import { ColormapEditor } from '../editors/ColormapEditor';
 import { FontGlyphEditor } from '../editors/FontGlyphEditor';
 import { TitleScreenStudio } from '../editors/titlescreen/TitleScreenStudio';
+import { HudGuiStudio } from '../editors/hudgui/HudGuiStudio';
 import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
+import { HUD_GUI_STUDIO_PATH } from '../../core/hudGui';
 
 export const WorkspaceShell: React.FC = () => {
   const {
@@ -90,6 +92,7 @@ export const WorkspaceShell: React.FC = () => {
     const lower = activePath.toLowerCase();
 
     if (activePath === TITLE_SCREEN_STUDIO_PATH) return <TitleScreenStudio />;
+    if (activePath === HUD_GUI_STUDIO_PATH) return <HudGuiStudio />;
     if (lower === 'pack.mcmeta') return <PackMcmetaEditor />;
     if (lower.includes('/colormap/') && lower.endsWith('.png') && !forcePixelForColormap) {
       return <ColormapEditor path={activePath} onSwitchToPixel={() => setForcePixelForColormap(true)} />;

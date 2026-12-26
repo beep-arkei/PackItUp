@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'audio' | 'models' | 'items' | 'navigation';
+  id: 'pixel' | 'audio' | 'models' | 'items' | 'hud-gui' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -90,6 +90,21 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       'On older packs (pack_format < 46), edit models/item/*.json overrides visually and convert them to 1.21.4+ items/*.json in one click.',
     ],
     keywords: ['item', 'definition', 'custom_model_data', 'select', 'range_dispatch', 'condition', 'composite', 'tint', 'override', 'give', 'command', 'simulate'],
+  },
+  {
+    id: 'hud-gui',
+    title: 'HUD & GUI Studio',
+    shortLabel: 'HUD & GUI',
+    summary:
+      'Live interactive simulator for Minecraft’s in-game HUD, 11 container screens with slot safe-zone overlays, visual 9-slice .mcmeta border editing, and a 1-click Dark Mode GUI generator.',
+    points: [
+      'Simulate Hotbar slots (1–9 + offhand), Health Hearts (Normal/Poison/Wither/Frozen/Absorbing/Hardcore), Armor, Hunger, Air Bubbles, XP Bar, Crosshair, and Boss Bars live.',
+      'Inspect 11 real container screens with toggleable 18×18px dashed slot/label/indicator safe-zone overlays so edits never misalign items.',
+      'Drag border guide lines in the Visual 9-Slice Editor to write valid Minecraft 1.20.2+ .png.mcmeta scaling metadata with a live stretched preview.',
+      'Run the 1-Click Dark Mode GUI Generator (Obsidian, Midnight, Pitch Black, Warm Deepslate) to recolor neutral UI grays while preserving colored flames, potions, hearts, and emeralds.',
+      'Right-click any previewed sprite for instant Pixel Studio, Pixelize, Clone From..., or Reset to Vanilla actions. Supports both 1.20.2+ sprites and legacy atlas sheets.',
+    ],
+    keywords: ['hud', 'gui', 'hotbar', 'heart', 'armor', 'hunger', 'air', 'xp', 'crosshair', 'boss bar', 'container', 'inventory', 'chest', 'furnace', '9-slice', 'nine_slice', 'mcmeta', 'dark mode', 'recolor'],
   },
   {
     id: 'navigation',
