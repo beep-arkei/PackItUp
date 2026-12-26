@@ -20,6 +20,7 @@ import { TextsEditor } from '../editors/TextsEditor';
 import { PackMcmetaEditor } from '../editors/PackMcmetaEditor';
 import { ColormapEditor } from '../editors/ColormapEditor';
 import { FontEmojiStudio } from '../editors/font/FontEmojiStudio';
+import { ModdedExtensionsStudio } from '../editors/extensions/ModdedExtensionsStudio';
 import { TitleScreenStudio } from '../editors/titlescreen/TitleScreenStudio';
 import { HudGuiStudio } from '../editors/hudgui/HudGuiStudio';
 import { PaintingStudio } from '../editors/painting/PaintingStudio';
@@ -29,6 +30,7 @@ import { HUD_GUI_STUDIO_PATH } from '../../core/hudGui';
 import { PAINTING_STUDIO_PATH } from '../../core/paintings';
 import { BIOME_DIORAMA_STUDIO_PATH } from '../../core/biomeDiorama';
 import { FONT_STUDIO_PATH } from '../../core/fontStudio';
+import { EXTENSIONS_STUDIO_PATH } from '../../core/moddedExtensions';
 
 export const WorkspaceShell: React.FC = () => {
   const {
@@ -156,6 +158,7 @@ export const WorkspaceShell: React.FC = () => {
     if (activePath === PAINTING_STUDIO_PATH) return <PaintingStudio />;
     if (activePath === BIOME_DIORAMA_STUDIO_PATH) return <BiomeDioramaView />;
     if (activePath === FONT_STUDIO_PATH) return <FontEmojiStudio />;
+    if (activePath === EXTENSIONS_STUDIO_PATH) return <ModdedExtensionsStudio />;
     if (lower === 'pack.mcmeta') return <PackMcmetaEditor />;
     if (lower.includes('/colormap/') && lower.endsWith('.png') && !forcePixelForColormap) {
       return <ColormapEditor path={activePath} onSwitchToPixel={() => setForcePixelForColormap(true)} />;
@@ -229,7 +232,8 @@ export const WorkspaceShell: React.FC = () => {
         activePath !== HUD_GUI_STUDIO_PATH &&
         activePath !== PAINTING_STUDIO_PATH &&
         activePath !== BIOME_DIORAMA_STUDIO_PATH &&
-        activePath !== FONT_STUDIO_PATH && (
+        activePath !== FONT_STUDIO_PATH &&
+        activePath !== EXTENSIONS_STUDIO_PATH && (
           <DockablePanel id="related-files" title="Related Files">
             <RelatedFilesPanel activePath={activePath} />
           </DockablePanel>

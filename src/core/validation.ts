@@ -1,6 +1,7 @@
 import type { AssetEntry, ValidationIssue } from './types';
 import { validateItemDefinitionJson } from './itemDefinitions';
 import { validateFontJson } from './fontStudio';
+import { validateEmissiveAssets, validateOptifineProperties } from './moddedExtensions';
 
 export function validateJsonText(path: string, rawJson: string): ValidationIssue | null {
   try {
@@ -164,7 +165,18 @@ export function validateAssets(
         }
       }
     }
+    // 4. Validate OptiFine / Continuity / ETF .properties files
+    if (
+      asset.path.toLowerCase().endsWith('.properties') &&
+      textContents &&
+      textContents.has(asset.path)
+    ) {
+      issues.push(...validateOptifineProperties(asset.path, textContents.get(asset.path)!, knownAssetPaths));
+    }
   }
+
+  // 5. Check emissive.properties presence when *_e.png textures exist
+  issues.push(...validateEmissiveAssets(assets, knownAssetPaths));
 
   return issues;
 }

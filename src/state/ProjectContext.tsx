@@ -244,7 +244,7 @@ const ProjectContext = createContext<ProjectContextValue | null>(null);
 export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [storageMode] = useState<StorageMode>(() => detectStorageMode());
   const isDesktop = storageMode === 'native-windows';
-  const [appVersion, setAppVersion] = useState('1.1.4');
+  const [appVersion, setAppVersion] = useState('1.1.5');
   const [webRoute, setWebRoute] = useState<'landing' | 'app'>(() => {
     if (typeof window === 'undefined') return 'landing';
     if (detectStorageMode() === 'native-windows') return 'app';

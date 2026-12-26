@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'diorama' | 'font-emoji' | 'pack-tools' | 'quick-tweaks' | 'release-toolkit' | 'navigation';
+  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'diorama' | 'font-emoji' | 'extensions' | 'pack-tools' | 'quick-tweaks' | 'release-toolkit' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -210,6 +210,20 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
     keywords: ['font', 'emoji', 'unicode', 'pua', 'e000', 'bitmap', 'glyph', 'ttf', 'otf', 'truetype', 'space', 'negative', 'ascent', 'height', 'tellraw', 'tooltip', 'sign', 'chat', 'actionbar', 'sprite sheet'],
   },
   {
+    id: 'extensions',
+    title: 'CTM & Modded Extensions',
+    shortLabel: 'CTM / ETF',
+    summary:
+      'Build Connected Textures (Continuity / OptiFine), Random & Nametag Mob Variants (ETF / OptiFine), and standalone _e.png emissive overlays without hand-writing .properties files.',
+    points: [
+      'Connected Textures (CTM): supports Compact (5-tile guided template), Full (47-tile with 1-click Auto-Generate from 5 Compact), Horizontal/Vertical (4 tiles), Random/Weighted, and Repeating (W×H) patterns.',
+      'Test neighbor connections live on the interactive 5×5 CTM Grid Tester (left-click place, right-click remove, Hollow / Plus / Full presets).',
+      'Random & Nametag Mobs: add numbered variants (<mob>2.png, <mob>3.png...) with spawn weights, Exact/Contains/Regex nametag triggers, biome filters, height ranges, and baby/adult toggles.',
+      'Standalone Emissive Overlay (_e.png): paint glowing pixels directly over a dimmed base texture, auto-extract brightest pixels, auto-manage optifine/emissive.properties, and inspect glow in Pitch-Black 3D Preview.',
+    ],
+    keywords: ['ctm', 'connected', 'textures', 'continuity', 'optifine', 'etf', 'random mobs', 'nametag', 'properties', 'emissive', '_e.png', 'glow', '47', 'compact'],
+  },
+  {
     id: 'navigation',
     title: 'Navigation & Progress Tracking',
     shortLabel: 'Navigation',
@@ -286,6 +300,13 @@ export const HELP_FAQS: HelpFaqItem[] = [
     answer:
       'Instead of discarding one pack’s lang/*.json, sounds.json, or texts/*.txt entirely during a conflict, Smart Deep-Merge combines non-overlapping translation keys, sound events, or splash lines from all competing packs. When the exact same key exists in both packs, the higher-priority (topmost) pack wins.',
     keywords: ['merge', 'deep-merge', 'json', 'lang', 'sounds.json', 'splashes', 'conflict', 'combine'],
+  },
+  {
+    id: 'emissive-vs-pbr',
+    question: 'What is the difference between standalone _e.png emissives and LabPBR _s.png emissives?',
+    answer:
+      'Standalone _e.png overlays (managed in Project → Extensions Studio with optifine/emissive.properties) make pixels glow in darkness for non-shader players using Continuity, ETF, or OptiFine. LabPBR _s.png maps (created in the PBR tab) store emissive glow inside the alpha channel strictly for Iris / OptiFine shader packs like BSL and Complementary.',
+    keywords: ['emissive', '_e.png', '_s.png', 'labpbr', 'shader', 'continuity', 'etf', 'optifine', 'difference'],
   },
   {
     id: 'upgrade-backup',

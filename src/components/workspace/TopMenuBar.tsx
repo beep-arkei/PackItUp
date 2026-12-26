@@ -7,6 +7,7 @@ import { HUD_GUI_STUDIO_PATH } from '../../core/hudGui';
 import { PAINTING_STUDIO_PATH } from '../../core/paintings';
 import { BIOME_DIORAMA_STUDIO_PATH } from '../../core/biomeDiorama';
 import { FONT_STUDIO_PATH } from '../../core/fontStudio';
+import { EXTENSIONS_STUDIO_PATH } from '../../core/moddedExtensions';
 import { PackItUpLogo } from '../ui/PackItUpLogo';
 import { UpdateTopBarPill } from '../ui/UpdateControls';
 import { useWorkspaceLayout } from '../../state/WorkspaceLayoutContext';
@@ -160,6 +161,12 @@ export const TopMenuBar: React.FC = () => {
         disabled: !activeProject,
         action: () => setActivePath(FONT_STUDIO_PATH),
       },
+      {
+        label: 'CTM & Extensions Studio',
+        checked: activePath === EXTENSIONS_STUDIO_PATH,
+        disabled: !activeProject,
+        action: () => setActivePath(EXTENSIONS_STUDIO_PATH),
+      },
       { divider: true },
       {
         label: 'Separate Edited & Saved',
@@ -184,6 +191,7 @@ export const TopMenuBar: React.FC = () => {
       { label: 'Merge Another Pack...', action: () => setActiveModal('pack-merger'), disabled: !activeProject },
       { label: 'Upgrade / Port Pack Version...', action: () => setActiveModal('version-upgrader'), disabled: !activeProject },
       { label: 'Quick Tweaks...', action: () => setActiveModal('quick-tweaks'), disabled: !activeProject },
+      { label: 'Extensions Studio (CTM / ETF / Emissives)...', action: () => setActivePath(EXTENSIONS_STUDIO_PATH), disabled: !activeProject },
       { divider: true },
       { label: 'Release: Export & Optimize...', action: () => setActiveModal('export-pack'), disabled: !activeProject },
       { label: 'Release: Changelog Generator...', action: () => setActiveModal('changelog'), disabled: !activeProject },

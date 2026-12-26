@@ -127,7 +127,11 @@ export function classifyAssetPath(path: string): AssetMetadataTags {
   let domain = 'misc';
   let checkResolution = false;
 
-  if (norm === 'pack.mcmeta' || norm.includes('/lang/') || norm.includes('/texts/') || norm.includes('/font/')) {
+  if (norm.includes('/optifine/') || norm.includes('/cit/')) {
+    category = 'blocks';
+    domain = 'optifine';
+    if (norm.endsWith('.properties')) mediaType = 'text';
+  } else if (norm === 'pack.mcmeta' || norm.includes('/lang/') || norm.includes('/texts/') || norm.includes('/font/')) {
     category = 'lang';
     domain = norm.includes('/font/') ? 'font' : norm.includes('/texts/') ? 'texts' : norm === 'pack.mcmeta' ? 'meta' : 'lang';
   } else if (norm.includes('/textures/block/')) {
