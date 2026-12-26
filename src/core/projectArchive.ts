@@ -4,6 +4,18 @@ import { buildPackMcmeta } from './minecraftVersions';
 import { downloadBlob, writePackToResourcePacksDir } from './fileAdapter';
 import { base64ToArrayBuffer, mimeFromPath, readPngDimensions } from './jarLoader';
 import { getDesktopBridge } from './desktopBridge';
+import {
+  optimizePngBatch,
+  type PngOptimizationSummary,
+  type PngOptimizeProgress,
+} from './pngOptimizer';
+
+export interface ExportPackOptions {
+  optimizePngs?: boolean;
+  skipPbrPalette?: boolean;
+  forceZipDownload?: boolean;
+  onOptimizeProgress?: (p: PngOptimizeProgress) => void;
+}
 
 export interface PackItUpManifest {
   format: 'packitup';
@@ -111,8 +123,14 @@ export async function exportMinecraftResourcePack(
   edits: Map<string, StoredBinary>,
   mode: StorageMode,
   minecraftDirHandle?: FileSystemDirectoryHandle | null,
-  nativeMinecraftPath?: string | null
-): Promise<{ method: 'native' | 'fsa' | 'download'; location: string; fileCount: number }> {
+  nativeMinecraftPath?: string | null,
+  options: ExportPackOptions = {}
+): Promise<{
+  method: 'native' | 'fsa' | 'download';
+  location: string;
+  fileCount: number;
+  optimizationSummary?: PngOptimizationSummary;
+}> {
   const output = new Map<string, ArrayBuffer | string>();
 
   // pack.mcmeta (use edited pack.mcmeta if user edited it directly, else build from project metadata)
@@ -136,10 +154,31 @@ export async function exportMinecraftResourcePack(
     output.set(path.replace(/^\/+/, ''), entry.data);
   }
 
+  let optimizationSummary: PngOptimizationSummary | undefined;
+  if (options.optimizePngs) {
+    const pngItems: { path: string; buffer: ArrayBuffer }[] = [];
+    for (const [path, content] of output.entries()) {
+      if (path.toLowerCase().endsWith('.png') && content instanceof ArrayBuffer) {
+        pngItems.push({ path, buffer: content });
+      }
+    }
+    if (pngItems.length > 0) {
+      const optRes = await optimizePngBatch(
+        pngItems,
+        { skipPbrPalette: options.skipPbrPalette ?? true },
+        options.onOptimizeProgress
+      );
+      for (const [p, buf] of optRes.results.entries()) {
+        output.set(p, buf);
+      }
+      optimizationSummary = optRes.summary;
+    }
+  }
+
   const safeName = project.name.replace(/[<>:"/\\|?*]/g, '_').trim() || 'PackItUp_Pack';
 
   const bridge = getDesktopBridge();
-  if (mode === 'native-windows' && bridge && nativeMinecraftPath) {
+  if (!options.forceZipDownload && mode === 'native-windows' && bridge && nativeMinecraftPath) {
     const nativeFiles = Array.from(output.entries()).map(([relativePath, content]) => ({
       relativePath,
       data: typeof content === 'string' ? content : new Uint8Array(content),
@@ -150,12 +189,12 @@ export async function exportMinecraftResourcePack(
       format: 'folder',
       files: nativeFiles,
     });
-    return { method: 'native', location: res.location, fileCount: res.fileCount };
+    return { method: 'native', location: res.location, fileCount: res.fileCount, optimizationSummary };
   }
 
-  if (mode === 'chromium-fsa' && minecraftDirHandle) {
+  if (!options.forceZipDownload && mode === 'chromium-fsa' && minecraftDirHandle) {
     const location = await writePackToResourcePacksDir(minecraftDirHandle, safeName, output);
-    return { method: 'fsa', location, fileCount: output.size };
+    return { method: 'fsa', location, fileCount: output.size, optimizationSummary };
   }
 
   const zip = new JSZip();
@@ -165,5 +204,5 @@ export async function exportMinecraftResourcePack(
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   const zipName = `${safeName}.zip`;
   downloadBlob(blob, zipName);
-  return { method: 'download', location: zipName, fileCount: output.size };
+  return { method: 'download', location: zipName, fileCount: output.size, optimizationSummary };
 }

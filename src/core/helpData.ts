@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'pack-tools' | 'quick-tweaks' | 'navigation';
+  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'pack-tools' | 'quick-tweaks' | 'release-toolkit' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -164,6 +164,20 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       'Already-edited target files are flagged amber and skipped by default unless you enable "Overwrite My Existing Edits". Every run commits as one reversible Undo batch.',
     ],
     keywords: ['quick tweaks', 'vanilla tweaks', 'lower fire', 'short sword', 'pumpkin', 'glass', 'borderless', 'ore', 'outline', 'rain', 'snow', 'water', 'shield', 'quieter', 'villager', 'ghast', 'portal', 'piston', 'thunder'],
+  },
+  {
+    id: 'release-toolkit',
+    title: 'Release & Showcase Toolkit',
+    shortLabel: 'Release Toolkit',
+    summary:
+      'Optimize PNGs losslessly on export, auto-generate Modrinth / CurseForge / Discord changelogs, and render isometric showcase cards or 360° turntable GIFs/WebMs from your edited assets.',
+    points: [
+      'Lossless PNG Optimizer (Export modal): runs in a Web Worker, strips ancillary metadata (tEXt/iTXt/pHYs/tIME), chooses the smallest exact color type (indexed PLTE+tRNS, grayscale, RGB, or RGBA), and preserves alpha=0 RGB bytes and LabPBR _n/_s maps.',
+      'Auto-Changelog Generator (Project → Release: Changelog Generator): diffs your delta against vanilla or a previous .zip / .packitup snapshot, folds LabPBR maps under their parent texture, and exports Modrinth Markdown, CurseForge HTML/BBCode, or Discord text.',
+      'Showcase Studio (Project → Release: Showcase & 3D Turntable): renders up to 16 edited blocks/items/mobs into 1920×1080, 512×512 (1-click Set as pack.png), or 1600×1200 isometric PNG cards with Solid, Pixel Grid, Transparent, or Pack Panorama Blur backdrops.',
+      '3D Turntable Exporter captures seamless 360° loops (24/36/48 frames, 15–30 FPS, 256px/512px, optional transparency) encoded client-side to animated .gif or .webm.',
+    ],
+    keywords: ['release', 'export', 'optimize', 'lossless', 'png', 'plte', 'metadata', 'changelog', 'modrinth', 'curseforge', 'bbcode', 'discord', 'showcase', 'collage', 'turntable', 'gif', 'webm', 'pack.png', 'banner'],
   },
   {
     id: 'navigation',

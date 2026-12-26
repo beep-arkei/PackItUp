@@ -25,7 +25,6 @@ export const TopMenuBar: React.FC = () => {
     activeProject,
     progressStats,
     saveDeltaProject,
-    exportResourcePack,
     pushToGame,
     pushingToGame,
     lastPushSummary,
@@ -87,7 +86,7 @@ export const TopMenuBar: React.FC = () => {
       { divider: true },
       { label: 'Save .packitup (Delta)', shortcut: 'Ctrl+S', action: () => void saveDeltaProject(), disabled: !activeProject },
       { label: 'Push to Game', shortcut: 'Ctrl+Shift+P', action: () => void pushToGame(), disabled: !activeProject },
-      { label: 'Export Resource Pack', action: () => void exportResourcePack(), disabled: !activeProject },
+      { label: 'Export Resource Pack...', action: () => setActiveModal('export-pack'), disabled: !activeProject },
       ...(isDesktop
         ? [
             { label: 'Home', action: closeToLauncher },
@@ -171,6 +170,10 @@ export const TopMenuBar: React.FC = () => {
       { label: 'Merge Another Pack...', action: () => setActiveModal('pack-merger'), disabled: !activeProject },
       { label: 'Upgrade / Port Pack Version...', action: () => setActiveModal('version-upgrader'), disabled: !activeProject },
       { label: 'Quick Tweaks...', action: () => setActiveModal('quick-tweaks'), disabled: !activeProject },
+      { divider: true },
+      { label: 'Release: Export & Optimize...', action: () => setActiveModal('export-pack'), disabled: !activeProject },
+      { label: 'Release: Changelog Generator...', action: () => setActiveModal('changelog'), disabled: !activeProject },
+      { label: 'Release: Showcase & 3D Turntable...', action: () => setActiveModal('showcase-studio'), disabled: !activeProject },
       { divider: true },
       { label: 'Load Version .jar...', action: () => jarInputRef.current?.click() },
       {

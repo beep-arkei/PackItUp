@@ -18,6 +18,8 @@ import { UnsavedChangesModal } from './components/modals/UnsavedChangesModal';
 import { PackMergerModal } from './components/modals/PackMergerModal';
 import { VersionUpgraderModal } from './components/modals/VersionUpgraderModal';
 import { QuickTweaksModal } from './components/modals/QuickTweaksModal';
+import { ExportPackModal } from './components/modals/ExportPackModal';
+import { ShowcaseStudioModal } from './components/modals/ShowcaseStudioModal';
 import { PixelIcon } from './components/ui/PixelIcon';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { RestartUpdateModal } from './components/ui/UpdateControls';
@@ -50,6 +52,9 @@ const AppContent: React.FC = () => {
       {activeModal === 'pack-merger' && <PackMergerModal />}
       {activeModal === 'version-upgrader' && <VersionUpgraderModal />}
       {activeModal === 'quick-tweaks' && <QuickTweaksModal />}
+      {activeModal === 'export-pack' && <ExportPackModal initialTab="export" />}
+      {activeModal === 'changelog' && <ExportPackModal initialTab="changelog" />}
+      {activeModal === 'showcase-studio' && <ShowcaseStudioModal />}
       {!isDesktop && activeModal === 'windows-download' && <WindowsDownloadModal />}
       {isDesktop && <RestartUpdateModal />}
       <UnsavedChangesModal />

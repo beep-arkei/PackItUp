@@ -51,7 +51,13 @@ import { computeDeltaSyncPlan, loadPushSnapshot, savePushSnapshot } from '../cor
 import { classifyAssetPath } from '../core/assetMeta';
 import type { HelpSectionId } from '../core/helpData';
 import { validateAssets } from '../core/validation';
-import { exportMinecraftResourcePack, loadPackItUpDelta, savePackItUpDelta } from '../core/projectArchive';
+import {
+  exportMinecraftResourcePack,
+  loadPackItUpDelta,
+  savePackItUpDelta,
+  type ExportPackOptions,
+} from '../core/projectArchive';
+import type { PngOptimizationSummary } from '../core/pngOptimizer';
 
 export type ModalId =
   | null
@@ -66,7 +72,10 @@ export type ModalId =
   | 'help-center'
   | 'pack-merger'
   | 'version-upgrader'
-  | 'quick-tweaks';
+  | 'quick-tweaks'
+  | 'export-pack'
+  | 'changelog'
+  | 'showcase-studio';
 
 export interface BatchEditUpdate {
   path: string;
@@ -202,6 +211,12 @@ interface ProjectContextValue {
   openPackItUpFile: (file: File) => Promise<void>;
   saveDeltaProject: () => Promise<void>;
   exportResourcePack: () => Promise<void>;
+  exportResourcePackWithOptions: (options?: ExportPackOptions) => Promise<{
+    method: 'native' | 'fsa' | 'download';
+    location: string;
+    fileCount: number;
+    optimizationSummary?: PngOptimizationSummary;
+  } | null>;
   pushToGame: (options?: { forceFull?: boolean }) => Promise<void>;
   pushingToGame: boolean;
   lastPushSummary: string | null;
@@ -538,7 +553,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         void bridge.setSplashStatus?.('Checking .minecraft & sound indexes...');
         const env = await bridge.getEnvironment();
         if (cancelled) return;
-        setAppVersion(env.appVersion || '1.1.1');
+        setAppVersion(env.appVersion || '1.1.2');
         setNativeMinecraftPath(env.defaultMinecraftPath);
         setNativeMinecraftExists(env.defaultMinecraftExists);
         if (env.defaultMinecraftExists) {
@@ -1574,27 +1589,40 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [activeProject, editsMap, pushToast]);
 
-  const exportResourcePack = useCallback(async () => {
-    if (!activeProject) return;
-    try {
-      const res = await exportMinecraftResourcePack(
-        activeProject,
-        editsMap,
-        storageMode,
-        minecraftDirHandle,
-        nativeMinecraftPath
-      );
-      if (res.method === 'native') {
-        pushToast(`Exported ${res.fileCount} files to ${res.location}.`, 'success');
-      } else if (res.method === 'fsa') {
-        pushToast(`Exported ${res.fileCount} files directly to ${res.location}.`, 'success');
-      } else {
-        pushToast(`Downloaded ${res.location} (${res.fileCount} files).`, 'success');
+  const exportResourcePackWithOptions = useCallback(
+    async (options: ExportPackOptions = {}) => {
+      if (!activeProject) return null;
+      try {
+        const res = await exportMinecraftResourcePack(
+          activeProject,
+          editsMap,
+          storageMode,
+          minecraftDirHandle,
+          nativeMinecraftPath,
+          options
+        );
+        const optNote = res.optimizationSummary
+          ? ` (PNGs: -${res.optimizationSummary.savedPercent}%)`
+          : '';
+        if (res.method === 'native') {
+          pushToast(`Exported ${res.fileCount} files to ${res.location}.${optNote}`, 'success');
+        } else if (res.method === 'fsa') {
+          pushToast(`Exported ${res.fileCount} files directly to ${res.location}.${optNote}`, 'success');
+        } else {
+          pushToast(`Downloaded ${res.location} (${res.fileCount} files).${optNote}`, 'success');
+        }
+        return res;
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Failed to export resource pack', 'error');
+        return null;
       }
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to export resource pack', 'error');
-    }
-  }, [activeProject, editsMap, storageMode, minecraftDirHandle, nativeMinecraftPath, pushToast]);
+    },
+    [activeProject, editsMap, storageMode, minecraftDirHandle, nativeMinecraftPath, pushToast]
+  );
+
+  const exportResourcePack = useCallback(async () => {
+    setActiveModal('export-pack');
+  }, []);
 
   const pushToGame = useCallback(
     async (options?: { forceFull?: boolean }) => {
@@ -1929,6 +1957,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         openPackItUpFile,
         saveDeltaProject,
         exportResourcePack,
+        exportResourcePackWithOptions,
         pushToGame,
         pushingToGame,
         lastPushSummary,
