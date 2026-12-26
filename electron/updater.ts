@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { UpdaterBuildType, UpdaterStatus } from './types';
-import { isNewerVersion, resolveGitHubRepo } from './semver';
+import { extractVersionFromAssetName, isNewerVersion, parseSemver, resolveGitHubRepo } from './semver';
 
 interface UpdaterSettings {
   autoUpdateEnabled: boolean;
@@ -282,9 +282,17 @@ export class PackItUpUpdater {
 
       const release = (await res.json()) as GitHubReleasePayload;
       const latestTag = release.tag_name ?? '';
-      const cleanLatest = latestTag.replace(/^v/i, '');
+      const portableAsset = release.assets.find(
+        (a) => /portable/i.test(a.name) && a.name.toLowerCase().endsWith('.exe')
+      );
 
-      if (!isNewerVersion(latestTag, app.getVersion())) {
+      const candidateVersion = parseSemver(latestTag)
+        ? latestTag.replace(/^v/i, '')
+        : portableAsset
+          ? extractVersionFromAssetName(portableAsset.name)
+          : null;
+
+      if (!candidateVersion || !isNewerVersion(candidateVersion, app.getVersion())) {
         this.pendingPortableAsset = null;
         this.emit({
           state: 'up-to-date',
@@ -295,9 +303,6 @@ export class PackItUpUpdater {
         return this.getStatus();
       }
 
-      const portableAsset = release.assets.find(
-        (a) => /portable/i.test(a.name) && a.name.toLowerCase().endsWith('.exe')
-      );
       if (!portableAsset) {
         throw new Error(`Release ${latestTag} does not include a Portable .exe asset.`);
       }
@@ -305,7 +310,7 @@ export class PackItUpUpdater {
       this.pendingPortableAsset = portableAsset;
       this.emit({
         state: 'available',
-        latestVersion: cleanLatest,
+        latestVersion: candidateVersion,
         releaseNotes: normalizeReleaseNotes(release.body),
         percent: 0,
         bytesPerSecond: 0,

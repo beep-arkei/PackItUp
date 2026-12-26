@@ -5,9 +5,15 @@ import { ToolButton } from '../ui/ToolButton';
 import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
 import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
+import {
+  TITLE_SCREEN_STUDIO_PATH,
+  getTitleScreenTabForPath,
+  isTitleScreenAssetPath,
+  setPendingTitleScreenTab,
+} from '../../core/titleScreen';
 
 export const TextsEditor: React.FC<{ path: string }> = ({ path }) => {
-  const { readAssetData, saveAssetEdit, pushToast } = useProject();
+  const { readAssetData, saveAssetEdit, setActivePath, pushToast } = useProject();
   const [lines, setLines] = useState<string[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [newLine, setNewLine] = useState('');
@@ -63,6 +69,19 @@ export const TextsEditor: React.FC<{ path: string }> = ({ path }) => {
           {path} — {lines.length} lines
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
+          {isTitleScreenAssetPath(path) && (
+            <ToolButton
+              size="xs"
+              title="Open in Title Screen Studio live preview"
+              onClick={() => {
+                setPendingTitleScreenTab(getTitleScreenTabForPath(path));
+                setActivePath(TITLE_SCREEN_STUDIO_PATH);
+              }}
+            >
+              <PixelIcon name="image" size={16} />
+              Open in Title Screen Studio
+            </ToolButton>
+          )}
           <ToolButton size="xs" variant="ghost" onClick={() => setShowCloneModal(true)}>
             <PixelIcon name="copy" size={16} />
             Clone From...

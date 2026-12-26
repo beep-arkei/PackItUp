@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
 import type { NavViewMode } from '../../core/types';
 import { loadResourcePackZip } from '../../core/jarLoader';
+import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
 import { UpdateTopBarPill } from '../ui/UpdateControls';
 
 interface MenuItem {
@@ -44,6 +45,7 @@ export const TopMenuBar: React.FC = () => {
     triggerRedo,
     jars,
     pushToast,
+    activePath,
     setActivePath,
   } = useProject();
 
@@ -115,6 +117,13 @@ export const TopMenuBar: React.FC = () => {
         checked: navMode === mode,
         action: () => setNavMode(mode),
       })),
+      { divider: true },
+      {
+        label: 'Title Screen Studio',
+        checked: activePath === TITLE_SCREEN_STUDIO_PATH,
+        disabled: !activeProject,
+        action: () => setActivePath(TITLE_SCREEN_STUDIO_PATH),
+      },
       { divider: true },
       {
         label: 'Separate Edited & Saved',

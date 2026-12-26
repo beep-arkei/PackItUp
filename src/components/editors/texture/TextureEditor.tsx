@@ -9,6 +9,12 @@ import { PixelizeModal } from './PixelizeModal';
 import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
 import { computeTextureCanvasDimensions } from '../../../core/pixelize';
 import { decodePngRgba, encodePngRgba, hasZeroAlphaRgbPixels, isCompletelyBlankRgba, resampleRgbaNearest } from '../../../core/pngCodec';
+import {
+  TITLE_SCREEN_STUDIO_PATH,
+  getTitleScreenTabForPath,
+  isTitleScreenAssetPath,
+  setPendingTitleScreenTab,
+} from '../../../core/titleScreen';
 import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import { getDesktopBridge, isDesktopApp } from '../../../core/desktopBridge';
 import { ToolButton } from '../../ui/ToolButton';
@@ -46,6 +52,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     saveAssetEdit,
     resetAssetToVanilla,
     setAssetStatuses,
+    setActivePath,
     updateActiveProject,
     updateTelemetry,
     registerUndoRedo,
@@ -719,6 +726,20 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             <PixelIcon name="palette" size={16} />
             Open in Paint
           </ToolButton>
+          {isTitleScreenAssetPath(path) && (
+            <ToolButton
+              size="xs"
+              title="Open in Title Screen Studio live preview"
+              onClick={() => {
+                const targetTab = getTitleScreenTabForPath(path);
+                setPendingTitleScreenTab(targetTab, targetTab === 'loading');
+                setActivePath(TITLE_SCREEN_STUDIO_PATH);
+              }}
+            >
+              <PixelIcon name="image" size={16} />
+              Open in Title Screen Studio
+            </ToolButton>
+          )}
           <ToolButton size="xs" variant="ghost" title="Clone from another Minecraft texture" onClick={() => setShowCloneModal(true)}>
             <PixelIcon name="copy" size={16} />
             Clone From...

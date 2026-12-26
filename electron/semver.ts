@@ -24,6 +24,17 @@ export function parseSemver(raw: string | null | undefined): ParsedSemver | null
 }
 
 /**
+ * Extracts a SemVer version string from an asset filename such as
+ * `PackItUp-Portable-1.0.1.exe` -> `"1.0.1"`.
+ */
+export function extractVersionFromAssetName(name: string | null | undefined): string | null {
+  if (!name || typeof name !== 'string') return null;
+  const cleaned = name.replace(/\.(exe|msi|zip|blockmap|dmg|AppImage|deb|rpm)$/i, '');
+  const match = cleaned.match(/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
+  return match ? match[1] : null;
+}
+
+/**
  * Returns `true` strictly when `candidate` is a valid SemVer version greater than `current`.
  */
 export function isNewerVersion(candidate: string, current: string): boolean {

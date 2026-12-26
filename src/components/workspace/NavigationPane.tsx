@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
 import { buildDynamicTree, buildSubjectGroups, type VirtualTreeNode } from '../../core/assetMeta';
+import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
 import type { AssetEntry, AssetStatus, NavViewMode, TreeTagKey } from '../../core/types';
 import { PixelIcon, type PixelIconName } from '../ui/PixelIcon';
 import { ToolButton } from '../ui/ToolButton';
@@ -61,6 +62,7 @@ function buildFolderTree(assets: AssetEntry[]): FolderNode {
 
 export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
   const {
+    activeProject,
     assets,
     activePath,
     setActivePath,
@@ -208,12 +210,42 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
     );
   };
 
+  const renderTitleScreenRow = (indent = 0, compact = false) => {
+    const isActive = activePath === TITLE_SCREEN_STUDIO_PATH;
+    return (
+      <div
+        key={TITLE_SCREEN_STUDIO_PATH}
+        onClick={() => {
+          setBatchGradingActive(false);
+          setActivePath(TITLE_SCREEN_STUDIO_PATH);
+        }}
+        className={`h-7 pr-2 flex items-center gap-1.5 text-[11px] cursor-pointer select-none transition-colors duration-75 ${
+          compact ? 'border-b border-[var(--border)] bg-[var(--bg-app)]' : ''
+        } ${
+          isActive
+            ? 'bg-[var(--accent-muted)] text-[var(--text-primary)]'
+            : 'text-[var(--accent)] hover:bg-[var(--bg-hover)]'
+        }`}
+        style={{
+          paddingLeft: `${8 + indent * 12}px`,
+          borderLeft: isActive ? '2px solid var(--accent)' : '2px solid transparent',
+        }}
+        title="Open Title Screen Studio (Panorama, Logo, Splash, Buttons & Loading Screen)"
+      >
+        <PixelIcon name="image" size={16} className="shrink-0" />
+        <span className="flex-1 min-w-0 truncate font-medium">Title Screen Studio</span>
+        <span className="font-mono-tech text-[9px] text-[var(--text-muted)] uppercase">Studio</span>
+      </div>
+    );
+  };
+
   const renderFolderTree = (node: FolderNode, depth = 0): React.ReactNode => {
     const folders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name));
     const files = node.assets;
 
     return (
       <>
+        {node.fullPath === 'assets/minecraft/textures/gui' && renderTitleScreenRow(depth)}
         {folders.map((folder) => {
           const isOpen = expanded.has(folder.fullPath);
           return (
@@ -273,6 +305,7 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
               </div>
               {isOpen && (
                 <>
+                  {child.label.toLowerCase() === 'gui' && renderTitleScreenRow(child.depth + 1)}
                   {renderVirtualTree(child)}
                   {child.assets.slice(0, 120).map((a) => renderAssetRow(a, child.depth + 1))}
                 </>
@@ -621,6 +654,13 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
         </div>
       )}
       <div className="flex-1 min-h-0 overflow-auto">
+        {navMode !== 'issues' &&
+          activeProject?.enabledCategories.includes('gui') &&
+          (!query.trim() ||
+            'title screen studio panorama logo splash buttons loading'.includes(
+              query.trim().toLowerCase()
+            )) &&
+          renderTitleScreenRow(0, true)}
         {navMode === 'issues' ? (
           issues.length === 0 ? (
             <div className="p-4 text-center text-[11px] text-[var(--text-muted)]">

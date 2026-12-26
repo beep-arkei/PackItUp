@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isNewerVersion, parseSemver, resolveGitHubRepo } from '../../../electron/semver';
+import { extractVersionFromAssetName, isNewerVersion, parseSemver, resolveGitHubRepo } from '../../../electron/semver';
 
 describe('electron/semver', () => {
   it('parses valid SemVer tags and rejects non-SemVer tags', () => {
@@ -23,6 +23,14 @@ describe('electron/semver', () => {
     expect(isNewerVersion('1.0.0', '1.0.0-beta.1')).toBe(true);
     expect(isNewerVersion('1.0.0-beta.1', '1.0.0')).toBe(false);
     expect(isNewerVersion('latest', '1.0.0')).toBe(false);
+    expect(isNewerVersion('1.0.1', '1.0.0')).toBe(true);
+  });
+
+  it('extracts SemVer versions from portable asset filenames', () => {
+    expect(extractVersionFromAssetName('PackItUp-Portable-1.0.1.exe')).toBe('1.0.1');
+    expect(extractVersionFromAssetName('PackItUp-Portable-1.2.3-beta.1.exe')).toBe('1.2.3-beta.1');
+    expect(extractVersionFromAssetName('PackItUp-Portable.exe')).toBeNull();
+    expect(extractVersionFromAssetName(null)).toBeNull();
   });
 
   it('resolves GitHub owner and repo from build.publish or repository URL', () => {
