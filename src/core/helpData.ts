@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'audio' | 'models' | 'items' | 'hud-gui' | 'navigation';
+  id: 'pixel' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -105,6 +105,21 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       'Right-click any previewed sprite for instant Pixel Studio, Pixelize, Clone From..., or Reset to Vanilla actions. Supports both 1.20.2+ sprites and legacy atlas sheets.',
     ],
     keywords: ['hud', 'gui', 'hotbar', 'heart', 'armor', 'hunger', 'air', 'xp', 'crosshair', 'boss bar', 'container', 'inventory', 'chest', 'furnace', '9-slice', 'nine_slice', 'mcmeta', 'dark mode', 'recolor'],
+  },
+  {
+    id: 'paintings-equipment',
+    title: 'Paintings & 3D Armor Preview',
+    shortLabel: 'Paintings & Armor',
+    summary:
+      'Replace Minecraft paintings at exact block aspect ratios in the Painting Wall Studio, and inspect armor, trims, elytra, and shields on an interactive 3D humanoid rig with 2D↔3D UV hover sync.',
+    points: [
+      'Filter all loaded paintings (classic, 1.21+, and back.png) by exact in-game block size (1×1 through 4×4) against a neutral grid or your pack’s own oak_planks.png / stone_bricks.png wall.',
+      'Click "Import & Pixelize for This Painting" (or paste Ctrl+V) to launch Pixelize pre-locked to blockWidth×packRes by blockHeight×packRes with a draggable crop box.',
+      'When editing armor (modern 1.21.2+ humanoid/ & humanoid_leggings/ or legacy _layer_1/_layer_2), armor trims, elytra, or shields, click "Preview in 3D" to open the on-demand 3D Equipment Viewport.',
+      'Toggle individual pieces (Helmet, Chestplate, Leggings, Boots, Elytra with wing spread slider, Shield / Solo Shield), preview loaded trim overlays, and switch Idle / Walking poses.',
+      'Enable UV Wireframe and hover over either the 3D mesh or the 2D Pixel Art canvas to highlight the matching UV body-part region live.',
+    ],
+    keywords: ['painting', 'wall', 'gallery', 'back.png', 'armor', 'equipment', 'helmet', 'chestplate', 'leggings', 'boots', 'elytra', 'shield', 'trim', 'uv', 'wireframe', '1.21.2', 'layer_1', 'layer_2', '3d'],
   },
   {
     id: 'navigation',

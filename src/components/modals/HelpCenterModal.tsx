@@ -128,6 +128,29 @@ const EditorSchematic: React.FC<{ id: EditorMiniGuide['id'] }> = ({ id }) => {
       </svg>
     );
   }
+  if (id === 'paintings-equipment') {
+    return (
+      <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
+        <rect x="6" y="8" width="166" height="58" fill="#18181b" stroke="#2e2e33" />
+        <rect x="20" y="16" width="54" height="36" fill="#1e1a16" stroke="#3f362c" strokeWidth="2" />
+        <rect x="24" y="20" width="46" height="28" fill="#222226" stroke="#d99b38" strokeDasharray="2,2" />
+        <text x="47" y="37" textAnchor="middle" fill="#d99b38" fontSize="7" fontFamily="monospace">4×3</text>
+        <text x="122" y="28" textAnchor="middle" fill="#f4f4f5" fontSize="7" fontFamily="monospace">WALL GALLERY</text>
+        <text x="122" y="42" textAnchor="middle" fill="#3ea66b" fontSize="6" fontFamily="monospace">LOCKED PIXELIZE</text>
+        <text x="122" y="54" textAnchor="middle" fill="#71717a" fontSize="5.8" fontFamily="monospace">16PX / BLOCK</text>
+        <rect x="184" y="8" width="170" height="58" fill="#18181b" stroke="#2e2e33" />
+        <rect x="216" y="16" width="16" height="14" fill="#27272a" stroke="#d99b38" />
+        <rect x="216" y="30" width="16" height="18" fill="#27272a" stroke="#539bf5" />
+        <rect x="208" y="30" width="8" height="18" fill="#27272a" stroke="#52525b" />
+        <rect x="232" y="30" width="8" height="18" fill="#27272a" stroke="#52525b" />
+        <rect x="216" y="48" width="7" height="12" fill="#27272a" stroke="#52525b" />
+        <rect x="225" y="48" width="7" height="12" fill="#27272a" stroke="#52525b" />
+        <text x="298" y="28" textAnchor="middle" fill="#f4f4f5" fontSize="7" fontFamily="monospace">ARMOR · ELYTRA</text>
+        <text x="298" y="42" textAnchor="middle" fill="#d99b38" fontSize="6" fontFamily="monospace">2D ↔ 3D UV SYNC</text>
+        <text x="298" y="54" textAnchor="middle" fill="#71717a" fontSize="5.8" fontFamily="monospace">TRIMS &amp; SHIELD</text>
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
       <rect x="6" y="8" width="170" height="58" fill="#18181b" stroke="#2e2e33" />

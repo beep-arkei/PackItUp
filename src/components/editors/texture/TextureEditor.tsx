@@ -5,10 +5,22 @@ import { PixelArtCanvas, type PixelArtCanvasHandle } from './PixelArtCanvas';
 import { ColorGradingPanel, canvasToPngBuffer } from './ColorGradingPanel';
 import { McmetaTimeline } from './McmetaTimeline';
 import { Texture3DPreview } from './Texture3DPreview';
+import { Equipment3DPreview } from './Equipment3DPreview';
 import { PixelizeModal } from './PixelizeModal';
 import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
 import { computeTextureCanvasDimensions } from '../../../core/pixelize';
 import { decodePngRgba, encodePngRgba, hasZeroAlphaRgbPixels, isCompletelyBlankRgba, resampleRgbaNearest } from '../../../core/pngCodec';
+import {
+  detectEquipmentAsset,
+  getEquipmentSheetForKind,
+  isEquipmentTexturePath,
+  type UvRegionMeta,
+} from '../../../core/equipmentRigs';
+import {
+  PAINTING_STUDIO_PATH,
+  isPaintingAssetPath,
+  setPendingPaintingPath,
+} from '../../../core/paintings';
 import {
   TITLE_SCREEN_STUDIO_PATH,
   getTitleScreenTabForPath,
@@ -77,7 +89,16 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
 
   const [mode, setMode] = useState<TextureMode>('pixel');
   const [show3D, setShow3D] = useState(false); // Collapsed by default to save GPU resources
+  const [forceGeneric3D, setForceGeneric3D] = useState(false);
+  const [hoveredPixel, setHoveredPixel] = useState<{ x: number; y: number } | null>(null);
+  const [hoveredUvRegion, setHoveredUvRegion] = useState<UvRegionMeta | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setForceGeneric3D(false);
+    setHoveredPixel(null);
+    setHoveredUvRegion(null);
+  }, [path]);
   const [imageData, setImageData] = useState<ImageData | null>(null);
   const [hasZeroAlphaRgb, setHasZeroAlphaRgb] = useState(false);
   const [isDamagedBlank, setIsDamagedBlank] = useState(false);
@@ -787,6 +808,19 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
               Open in HUD &amp; GUI Studio
             </ToolButton>
           )}
+          {isPaintingAssetPath(path) && (
+            <ToolButton
+              size="xs"
+              title="Open in Painting Wall Studio"
+              onClick={() => {
+                setPendingPaintingPath(path);
+                setActivePath(PAINTING_STUDIO_PATH);
+              }}
+            >
+              <PixelIcon name="image" size={16} />
+              Open in Painting Studio
+            </ToolButton>
+          )}
           <ToolButton size="xs" variant="ghost" title="Clone from another Minecraft texture" onClick={() => setShowCloneModal(true)}>
             <PixelIcon name="copy" size={16} />
             Clone From...
@@ -886,6 +920,22 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             onOpenPixelize={openPixelizeForCurrent}
             onOpenClone={() => setShowCloneModal(true)}
             onResetVanilla={assetEntry?.edited ? () => void resetAssetToVanilla([path]) : undefined}
+            highlightUvRect={(() => {
+              if (!show3D || forceGeneric3D || !hoveredUvRegion) return null;
+              const det = detectEquipmentAsset(path);
+              if (!det) return null;
+              if (getEquipmentSheetForKind(det.kind) !== hoveredUvRegion.sheet) return null;
+              const sx = dims.width / hoveredUvRegion.texW;
+              const sy = dims.height / hoveredUvRegion.texH;
+              return {
+                x: hoveredUvRegion.u * sx,
+                y: hoveredUvRegion.v * sy,
+                w: hoveredUvRegion.w * sx,
+                h: hoveredUvRegion.h * sy,
+                label: hoveredUvRegion.label,
+              };
+            })()}
+            onHoverPixel={show3D && !forceGeneric3D && isEquipmentTexturePath(path) ? setHoveredPixel : undefined}
             onCompositeChange={handleCompositeChange}
             onDirtyChange={setCanvasDirty}
             onTelemetry={updateTelemetry}
@@ -926,13 +976,27 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           />
         )}
 
-        {show3D && (
+        {show3D && isEquipmentTexturePath(path) && !forceGeneric3D ? (
+          <Equipment3DPreview
+            texturePath={path}
+            liveCanvas={liveCanvasSnapshot}
+            hoveredPixel={hoveredPixel}
+            onHoverUvRegion={setHoveredUvRegion}
+            onRequestCanvasRefresh={() => {
+              if (liveCanvasRef.current) {
+                const copy = cloneCanvasSnapshot(liveCanvasRef.current);
+                if (copy) setLiveCanvasSnapshot(copy);
+              }
+            }}
+            onSwitchToGeneric3D={() => setForceGeneric3D(true)}
+          />
+        ) : show3D ? (
           <Texture3DPreview
             texturePath={path}
             liveCanvas={liveCanvasSnapshot}
             resolveSiblingTexture={resolveSiblingTexture}
           />
-        )}
+        ) : null}
       </div>
 
       {pixelizeState && (

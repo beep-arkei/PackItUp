@@ -1,7 +1,7 @@
 {
   "name": "packitup",
   "private": true,
-  "version": "1.0.4",
+  "version": "1.0.5",
   "type": "module",
   "author": "bepsteak",
   "main": "dist-electron/main.cjs",

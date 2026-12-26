@@ -73,6 +73,8 @@ interface PixelArtCanvasProps {
   onOpenPixelize?: () => void;
   onOpenClone?: () => void;
   onResetVanilla?: () => void;
+  highlightUvRect?: { x: number; y: number; w: number; h: number; label?: string } | null;
+  onHoverPixel?: (pos: { x: number; y: number } | null) => void;
   onCompositeChange: (canvas: HTMLCanvasElement) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onTelemetry: (patch: { cursorX?: number | null; cursorY?: number | null; zoom?: number | null; resolution?: string | null }) => void;
@@ -254,6 +256,8 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
   onOpenPixelize,
   onOpenClone,
   onResetVanilla,
+  highlightUvRect = null,
+  onHoverPixel,
   onCompositeChange,
   onDirtyChange,
   onTelemetry,
@@ -1259,6 +1263,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
     }
     const { x, y } = getPixelCoords(e);
     onTelemetry({ cursorX: x, cursorY: y, zoom, resolution: `${width}x${height}` });
+    onHoverPixel?.({ x, y });
 
     if (!drawingRef.current) return;
 
@@ -2053,6 +2058,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
                 height={height}
                 onPointerDown={handleCanvasDown}
                 onPointerMove={handleCanvasMove}
+                onPointerLeave={() => onHoverPixel?.(null)}
                 className="relative z-10 w-full h-full pixelated block"
               />
               <canvas
@@ -2061,6 +2067,24 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
                 height={height}
                 className="pointer-events-none absolute inset-0 z-20 w-full h-full pixelated"
               />
+              {highlightUvRect && (
+                <div
+                  className="pointer-events-none absolute z-30 border border-dashed border-[#d99b38]"
+                  style={{
+                    left: `${highlightUvRect.x * scalePx}px`,
+                    top: `${highlightUvRect.y * scalePx}px`,
+                    width: `${highlightUvRect.w * scalePx}px`,
+                    height: `${highlightUvRect.h * scalePx}px`,
+                    backgroundColor: 'rgba(217, 155, 56, 0.14)',
+                  }}
+                >
+                  {highlightUvRect.label && (
+                    <span className="absolute -top-4 left-0 px-1 py-px bg-[#121214]/95 border border-[#d99b38]/60 font-mono-tech text-[9px] text-[#d99b38] whitespace-nowrap">
+                      {highlightUvRect.label}
+                    </span>
+                  )}
+                </div>
+              )}
               {showGrid && scalePx >= 4 && (
                 <div
                   className="pointer-events-none absolute inset-0 z-20"

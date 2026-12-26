@@ -4,6 +4,7 @@ import type { NavViewMode } from '../../core/types';
 import { loadResourcePackZip } from '../../core/jarLoader';
 import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
 import { HUD_GUI_STUDIO_PATH } from '../../core/hudGui';
+import { PAINTING_STUDIO_PATH } from '../../core/paintings';
 import { UpdateTopBarPill } from '../ui/UpdateControls';
 
 interface MenuItem {
@@ -130,6 +131,12 @@ export const TopMenuBar: React.FC = () => {
         checked: activePath === HUD_GUI_STUDIO_PATH,
         disabled: !activeProject,
         action: () => setActivePath(HUD_GUI_STUDIO_PATH),
+      },
+      {
+        label: 'Painting Studio',
+        checked: activePath === PAINTING_STUDIO_PATH,
+        disabled: !activeProject,
+        action: () => setActivePath(PAINTING_STUDIO_PATH),
       },
       { divider: true },
       {

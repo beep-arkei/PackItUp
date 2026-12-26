@@ -141,6 +141,12 @@ export function classifyAssetPath(path: string): AssetMetadataTags {
   } else if (norm.includes('/textures/entity/')) {
     category = 'entities';
     domain = 'entity';
+  } else if (norm.includes('/textures/models/armor/') || norm.includes('/textures/trims/models/armor/')) {
+    category = 'entities';
+    domain = 'armor';
+  } else if (norm.includes('/textures/painting/')) {
+    category = 'blocks';
+    domain = 'painting';
   } else if (norm.includes('/textures/particle/')) {
     category = 'particles';
     domain = 'particle';

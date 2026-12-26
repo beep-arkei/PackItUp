@@ -19,6 +19,7 @@ interface PixelizeModalProps {
   existingCanvas?: HTMLCanvasElement | null;
   vanillaDims: { width: number; height: number } | null;
   currentDims: { width: number; height: number };
+  lockedTargetDims?: { width: number; height: number } | null;
   packResolution: number;
   isFromImport: boolean;
   onReplace: (imageData: ImageData) => void;
@@ -132,6 +133,7 @@ export const PixelizeModal: React.FC<PixelizeModalProps> = ({
   existingCanvas = null,
   vanillaDims,
   currentDims,
+  lockedTargetDims = null,
   packResolution,
   isFromImport,
   onReplace,
@@ -144,10 +146,12 @@ export const PixelizeModal: React.FC<PixelizeModalProps> = ({
     [vanillaDims, currentDims, packResolution]
   );
 
+  const initialTarget = lockedTargetDims ?? recommended;
+
   const [opts, setOpts] = useState<PixelizeOptions>({
     ...DEFAULT_PIXELIZE_OPTIONS,
-    targetWidth: recommended.width,
-    targetHeight: recommended.height,
+    targetWidth: initialTarget.width,
+    targetHeight: initialTarget.height,
   });
   const [aspectLocked, setAspectLocked] = useState(true);
   const [viewMode, setViewMode] = useState<'side-by-side' | 'split'>('side-by-side');
@@ -670,6 +674,25 @@ export const PixelizeModal: React.FC<PixelizeModalProps> = ({
                 </label>
               </div>
               <div className="flex flex-wrap gap-1">
+                {lockedTargetDims && (
+                  <ToolButton
+                    size="xs"
+                    active={
+                      opts.targetWidth === lockedTargetDims.width &&
+                      opts.targetHeight === lockedTargetDims.height
+                    }
+                    onClick={() => {
+                      setAspectLocked(true);
+                      setOpts((p) => ({
+                        ...p,
+                        targetWidth: lockedTargetDims.width,
+                        targetHeight: lockedTargetDims.height,
+                      }));
+                    }}
+                  >
+                    Painting Target
+                  </ToolButton>
+                )}
                 <ToolButton
                   size="xs"
                   onClick={() =>
