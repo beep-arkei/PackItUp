@@ -538,7 +538,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         void bridge.setSplashStatus?.('Checking .minecraft & sound indexes...');
         const env = await bridge.getEnvironment();
         if (cancelled) return;
-        setAppVersion(env.appVersion || '1.1.0');
+        setAppVersion(env.appVersion || '1.1.1');
         setNativeMinecraftPath(env.defaultMinecraftPath);
         setNativeMinecraftExists(env.defaultMinecraftExists);
         if (env.defaultMinecraftExists) {

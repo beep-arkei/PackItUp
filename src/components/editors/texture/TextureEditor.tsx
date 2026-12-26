@@ -4,7 +4,9 @@ import { RESOLUTION_OPTIONS, type AssetStatus } from '../../../core/types';
 import { PixelArtCanvas, type PixelArtCanvasHandle } from './PixelArtCanvas';
 import { ColorGradingPanel, canvasToPngBuffer } from './ColorGradingPanel';
 import { McmetaTimeline } from './McmetaTimeline';
+import { PbrMapStudio, type LivePbrMaps, type PbrMapStudioHandle } from './PbrMapStudio';
 import { Texture3DPreview } from './Texture3DPreview';
+import { getPbrCompanionPaths } from '../../../core/labPbr';
 import { Equipment3DPreview } from './Equipment3DPreview';
 import { DockablePanel } from '../../workspace/DockablePanel';
 import { PixelizeModal } from './PixelizeModal';
@@ -40,7 +42,7 @@ import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { EmptyState } from '../../ui/EmptyState';
 
-type TextureMode = 'pixel' | 'grading' | 'animation';
+type TextureMode = 'pixel' | 'grading' | 'animation' | 'pbr';
 
 async function decodeImageBufferToCanvas(buffer: ArrayBuffer, mimeType = 'image/png'): Promise<HTMLCanvasElement> {
   const url = URL.createObjectURL(new Blob([buffer], { type: mimeType }));
@@ -69,6 +71,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     readAssetData,
     readVanillaAssetData,
     saveAssetEdit,
+    applyBatchEdits,
     resetAssetToVanilla,
     setAssetStatuses,
     setActivePath,
@@ -110,6 +113,61 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   const [missing, setMissing] = useState(false);
   const [canvasDirty, setCanvasDirty] = useState(false);
   const [externalDirty, setExternalDirty] = useState(false);
+  const [pbrDirty, setPbrDirty] = useState(false);
+  const [initialPbrMaps, setInitialPbrMaps] = useState<{
+    normalRgba: Uint8ClampedArray | null;
+    specularRgba: Uint8ClampedArray | null;
+  }>({ normalRgba: null, specularRgba: null });
+  const [livePbrMaps, setLivePbrMaps] = useState<LivePbrMaps | null>(null);
+  const pbrStudioRef = useRef<PbrMapStudioHandle | null>(null);
+
+  const companionInfo = getPbrCompanionPaths(path);
+  const parentDiffuseExists = Boolean(
+    companionInfo.companionKind && assets.some((a) => a.path === companionInfo.diffusePath)
+  );
+  const hasSavedPbr =
+    !companionInfo.companionKind &&
+    (assets.some((a) => a.path === companionInfo.normalPath) ||
+      assets.some((a) => a.path === companionInfo.specularPath));
+
+  // Clear live PBR buffers when switching textures & load saved companion _n/_s maps
+  useEffect(() => {
+    let cancelled = false;
+    setPbrDirty(false);
+    setLivePbrMaps(null);
+    if (companionInfo.companionKind) {
+      setInitialPbrMaps({ normalRgba: null, specularRgba: null });
+      return;
+    }
+    void Promise.all([
+      readAssetData(companionInfo.normalPath),
+      readAssetData(companionInfo.specularPath),
+    ]).then(async ([nBin, sBin]) => {
+      if (cancelled) return;
+      const nDec = nBin ? await decodePngRgba(nBin.data) : null;
+      const sDec = sBin ? await decodePngRgba(sBin.data) : null;
+      if (cancelled) return;
+      setInitialPbrMaps({
+        normalRgba: nDec ? nDec.data : null,
+        specularRgba: sDec ? sDec.data : null,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, companionInfo.companionKind, companionInfo.normalPath, companionInfo.specularPath, readAssetData]);
+
+  // Honor pending jump from a raw _n/_s companion into parent's PBR tab
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const key = 'packitup:pending-pbr-open';
+    const pending = window.sessionStorage.getItem(key);
+    if (pending === path) {
+      window.sessionStorage.removeItem(key);
+      setMode('pbr');
+      setShow3D(true);
+    }
+  }, [path]);
 
   // Pixelize modal state
   const [pixelizeState, setPixelizeState] = useState<{
@@ -581,6 +639,9 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   }, [show3D, mode]);
 
   const handleSave = async (): Promise<boolean> => {
+    if (mode === 'pbr' && pbrStudioRef.current) {
+      return pbrStudioRef.current.save();
+    }
     // Use lossless straight-alpha PNG encoder when saving from Pixel Art mode
     let buf: ArrayBuffer;
     const straightImg = mode === 'pixel' ? pixelCanvasRef.current?.getCompositeImageData() : null;
@@ -600,7 +661,11 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     return true;
   };
 
-  useEditorDirtyGuard(path, !loading && !missing && (canvasDirty || externalDirty), handleSave);
+  useEditorDirtyGuard(
+    path,
+    !loading && !missing && (mode === 'pbr' ? pbrDirty : canvasDirty || externalDirty),
+    handleSave
+  );
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -727,6 +792,24 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             <PixelIcon name="film" size={16} />
             .mcmeta
           </ToolButton>
+          {!companionInfo.companionKind && (
+            <ToolButton
+              size="xs"
+              active={mode === 'pbr'}
+              title="Open LabPBR 1.3 Shader Map Studio (_n.png / _s.png)"
+              onClick={() => {
+                if (liveCanvasRef.current) setLiveCanvasSnapshot(liveCanvasRef.current);
+                setMode('pbr');
+                setShow3D(true);
+              }}
+            >
+              <PixelIcon name="sparkles" size={16} />
+              PBR (LabPBR)
+              {hasSavedPbr && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] ml-0.5" />
+              )}
+            </ToolButton>
+          )}
           <span className="w-px h-4 bg-[var(--border)] mx-1" />
           <ToolButton
             size="xs"
@@ -886,6 +969,27 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
         </div>
       </div>
 
+      {/* Raw LabPBR companion shortcut banner */}
+      {parentDiffuseExists && companionInfo.companionKind && (
+        <div className="px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 bg-[var(--accent-muted)] border-b border-[var(--accent)]/40 text-[10px] text-[var(--text-primary)]">
+          <span>
+            Viewing raw LabPBR <span className="font-mono-tech">{companionInfo.companionKind === 'normal' ? '_n.png' : '_s.png'}</span> companion map for{' '}
+            <span className="font-mono-tech">{companionInfo.diffusePath.split('/').pop()}</span>.
+          </span>
+          <ToolButton
+            size="xs"
+            variant="primary"
+            onClick={() => {
+              window.sessionStorage.setItem('packitup:pending-pbr-open', companionInfo.diffusePath);
+              setActivePath(companionInfo.diffusePath);
+            }}
+          >
+            <PixelIcon name="sparkles" size={16} />
+            Open Parent in PBR Studio
+          </ToolButton>
+        </div>
+      )}
+
       {/* Emissive straight-alpha notice & damaged texture repair strip */}
       {isDamagedBlank && assetEntry?.edited && (
         <div className="px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 bg-[var(--danger-muted)] border-b border-[var(--danger)]/50 text-[11px] text-[var(--danger)]">
@@ -977,6 +1081,53 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           />
         )}
 
+        {mode === 'pbr' && imageData && !companionInfo.companionKind && (
+          <PbrMapStudio
+            ref={pbrStudioRef}
+            diffusePath={path}
+            normalPath={companionInfo.normalPath}
+            specularPath={companionInfo.specularPath}
+            diffuseWidth={dims.width}
+            diffuseHeight={dims.height}
+            diffuseRgba={imageData.data}
+            initialNormalRgba={initialPbrMaps.normalRgba}
+            initialSpecularRgba={initialPbrMaps.specularRgba}
+            hasSavedCompanions={hasSavedPbr}
+            onLivePbrChange={setLivePbrMaps}
+            onSavePbrMaps={async (maps) => {
+              const [nBuf, sBuf] = await Promise.all([
+                encodePngRgba(maps.width, maps.height, maps.normalRgba),
+                encodePngRgba(maps.width, maps.height, maps.specularRgba),
+              ]);
+              await applyBatchEdits(
+                [
+                  { path: companionInfo.normalPath, data: nBuf, mimeType: 'image/png', markStatus: 'completed' },
+                  { path: companionInfo.specularPath, data: sBuf, mimeType: 'image/png', markStatus: 'completed' },
+                ],
+                [],
+                'Save LabPBR Maps'
+              );
+              setInitialPbrMaps({
+                normalRgba: new Uint8ClampedArray(maps.normalRgba),
+                specularRgba: new Uint8ClampedArray(maps.specularRgba),
+              });
+              pushToast(`Saved ${companionInfo.normalPath.split('/').pop()} & ${companionInfo.specularPath.split('/').pop()}.`, 'success');
+            }}
+            onClearPbrMaps={async () => {
+              const toRemove = [companionInfo.normalPath, companionInfo.specularPath].filter((p) =>
+                assets.some((a) => a.path === p)
+              );
+              if (toRemove.length > 0) {
+                await resetAssetToVanilla(toRemove);
+              }
+              setInitialPbrMaps({ normalRgba: null, specularRgba: null });
+              pushToast('Cleared LabPBR companion maps.', 'info');
+            }}
+            onDirtyChange={setPbrDirty}
+            onRegisterUndoRedo={registerUndoRedo}
+          />
+        )}
+
         {show3D && (
           <DockablePanel id="preview3d" title="3D Preview">
             {isEquipmentTexturePath(path) && !forceGeneric3D ? (
@@ -998,6 +1149,8 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
                 texturePath={path}
                 liveCanvas={liveCanvasSnapshot}
                 resolveSiblingTexture={resolveSiblingTexture}
+                livePbrMaps={mode === 'pbr' ? livePbrMaps : null}
+                preferPbrLit={mode === 'pbr'}
               />
             )}
           </DockablePanel>

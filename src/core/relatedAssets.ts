@@ -1,4 +1,5 @@
 import type { AssetEntry, StoredBinary } from './types';
+import { getPbrCompanionPaths } from './labPbr';
 import {
   normalizeModelRef,
   resolveModelChain,
@@ -421,9 +422,21 @@ export function findRelatedAssets(
     add(byPath.get(t), 'Used by Model', 3);
   }
 
-  // 2. Companion .png.mcmeta
+  // 2. Companion .png.mcmeta & LabPBR 1.3 (_n.png / _s.png)
   if (lower.endsWith('.png')) {
     add(byPath.get(`${activePath}.mcmeta`), 'Animation Metadata', 4);
+    const pbr = getPbrCompanionPaths(activePath);
+    if (pbr.companionKind) {
+      add(byPath.get(pbr.diffusePath), 'Diffuse Base Texture', 3);
+      add(
+        byPath.get(pbr.companionKind === 'normal' ? pbr.specularPath : pbr.normalPath),
+        pbr.companionKind === 'normal' ? 'LabPBR Specular' : 'LabPBR Normal / POM',
+        5
+      );
+    } else {
+      add(byPath.get(pbr.normalPath), 'LabPBR Normal / POM', 5);
+      add(byPath.get(pbr.specularPath), 'LabPBR Specular', 6);
+    }
   } else if (lower.endsWith('.png.mcmeta')) {
     add(byPath.get(activePath.slice(0, -'.mcmeta'.length)), 'Texture Image', 4);
   }

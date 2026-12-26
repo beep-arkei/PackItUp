@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'pack-tools' | 'quick-tweaks' | 'navigation';
+  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'pack-tools' | 'quick-tweaks' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -46,6 +46,21 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       'Right-click the canvas, layer rows, or color swatches for native context menus (or toggle Right-Click: Paint Secondary / Eyedrop in the toolbar).',
     ],
     keywords: ['pixel', 'layer', 'mirror', 'symmetry', 'mcmeta', 'animation', 'pixelize', 'alpha', 'lock', 'blend', 'tile', 'outline', 'ghost', 'marquee', 'wand', 'dodge', 'dither', 'context menu', 'right-click'],
+  },
+  {
+    id: 'pbr',
+    title: 'Shader PBR Studio (LabPBR 1.3)',
+    shortLabel: 'LabPBR 1.3',
+    summary:
+      'Generate, paint, and preview Iris / OptiFine LabPBR 1.3 Normal (_n.png) and Specular (_s.png) companion maps alongside diffuse textures with real-time lit 3D preview.',
+    points: [
+      '_n.png channels: R/G store tangent-space normals (Z reconstructed in shader), B stores crevice Ambient Occlusion, and A stores Height / POM (clamped 1–255 so alpha tests never discard pixels).',
+      'Use Auto-Generate from Diffuse (Bump Strength, Edge Sharpness, Invert Height, AO Strength, Seamless Tile Wrap) or paint directly onto Height (_n.A) with live normal recomputation.',
+      '_s.png channels: R = Smoothness (0 matte → 255 mirror), G = Reflectance / Metallic (0–229 dielectric F0; 230–237 hardcoded LabPBR metals: Iron, Gold, Aluminum, Chrome, Copper, Lead, Platinum, Silver).',
+      '_s.png B = Porosity (0–64) / Subsurface Scattering (65–255) for foliage, snow, and ice. A = Emissive (1–254 glow strength; 255 = strictly non-emissive default).',
+      'Use "Auto-Mask Bright / Ore Pixels" to make ore veins or lanterns glow, then toggle "PBR Lit Mode" and "Compare Split" in the 3D Preview (Shift+Drag moves the point light; drag Ambient to 0% to inspect glow).',
+    ],
+    keywords: ['pbr', 'labpbr', 'shader', 'iris', 'optifine', 'bsl', 'complementary', 'normal', 'specular', '_n.png', '_s.png', 'pom', 'height', 'ao', 'smoothness', 'roughness', 'metallic', 'porosity', 'sss', 'emissive', 'glow', 'compare split'],
   },
   {
     id: 'audio',

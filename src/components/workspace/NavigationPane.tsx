@@ -4,6 +4,7 @@ import { buildDynamicTree, buildSubjectGroups, type VirtualTreeNode } from '../.
 import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
 import { HUD_GUI_STUDIO_PATH } from '../../core/hudGui';
 import { PAINTING_STUDIO_PATH } from '../../core/paintings';
+import { getPbrCompanionPaths, isPbrCompanionOfExisting } from '../../core/labPbr';
 import type { AssetEntry, AssetStatus, NavViewMode, TreeTagKey } from '../../core/types';
 import { PixelIcon, type PixelIconName } from '../ui/PixelIcon';
 import { ToolButton } from '../ui/ToolButton';
@@ -92,6 +93,7 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
   const [statusFilter, setStatusFilter] = useState<AssetStatus | 'all'>('all');
   const [onlyMismatch, setOnlyMismatch] = useState(false);
   const [onlyAnimated, setOnlyAnimated] = useState(false);
+  const [showRawPbr, setShowRawPbr] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['assets', 'assets/minecraft', 'assets/minecraft/textures', 'assets/minecraft/textures/block', 'root/mediaType:texture']));
   const [dragTagIdx, setDragTagIdx] = useState<number | null>(null);
@@ -129,9 +131,29 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
     return s;
   }, [issues]);
 
+  const assetPathSet = useMemo(() => new Set(assets.map((a) => a.path)), [assets]);
+
+  const pbrParentsMap = useMemo(() => {
+    const map = new Map<string, { hasN: boolean; hasS: boolean }>();
+    for (const a of assets) {
+      const kind = isPbrCompanionOfExisting(a.path, assetPathSet);
+      if (!kind) continue;
+      const info = getPbrCompanionPaths(a.path);
+      const prev = map.get(info.diffusePath) ?? { hasN: false, hasS: false };
+      if (kind === 'normal') prev.hasN = true;
+      else prev.hasS = true;
+      map.set(info.diffusePath, prev);
+    }
+    return map;
+  }, [assets, assetPathSet]);
+
   const filteredAssets = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const explicitRawSearch = q.includes('_n') || q.includes('_s');
     return assets.filter((a) => {
+      if (!showRawPbr && !explicitRawSearch && isPbrCompanionOfExisting(a.path, assetPathSet)) {
+        return false;
+      }
       if (q && !a.path.toLowerCase().includes(q) && !a.tags.subject.toLowerCase().includes(q)) {
         return false;
       }
@@ -140,7 +162,7 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
       if (onlyAnimated && !a.hasMcmeta) return false;
       return true;
     });
-  }, [assets, query, statusFilter, onlyMismatch, onlyAnimated, mismatchSet]);
+  }, [assets, assetPathSet, query, statusFilter, onlyMismatch, onlyAnimated, showRawPbr, mismatchSet]);
 
   const editedAssets = useMemo(
     () => filteredAssets.filter((a) => a.edited || a.status === 'wip' || a.status === 'completed'),
@@ -199,6 +221,19 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
         />
         <AssetPreviewChip asset={asset} size={16} />
         <span className="flex-1 min-w-0 truncate">{fileName}</span>
+        {(() => {
+          const pbr = pbrParentsMap.get(asset.path);
+          if (!pbr) return null;
+          const label = [pbr.hasN ? '_n.png' : '', pbr.hasS ? '_s.png' : ''].filter(Boolean).join(' + ');
+          return (
+            <span
+              className="font-mono-tech text-[9px] text-[var(--info)] px-0.5 border border-[var(--info)]/45 shrink-0"
+              title={`LabPBR companion maps: ${label}`}
+            >
+              PBR
+            </span>
+          );
+        })()}
         {asset.hasMcmeta && (
           <span className="font-mono-tech text-[9px] text-[var(--accent)] px-0.5 border border-[var(--accent)]/40">
             A
@@ -605,7 +640,7 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
               </ToolButton>
             ))}
           </div>
-          <div className="flex items-center gap-3 text-[11px]">
+          <div className="flex items-center flex-wrap gap-3 text-[11px]">
             <label className="flex items-center gap-1 cursor-pointer text-[var(--text-secondary)]">
               <input
                 type="checkbox"
@@ -623,6 +658,15 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
                 className="accent-[var(--accent)]"
               />
               Animated
+            </label>
+            <label className="flex items-center gap-1 cursor-pointer text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                checked={showRawPbr}
+                onChange={(e) => setShowRawPbr(e.target.checked)}
+                className="accent-[var(--accent)]"
+              />
+              Show raw _n/_s
             </label>
           </div>
         </div>

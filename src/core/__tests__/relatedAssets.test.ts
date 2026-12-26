@@ -33,6 +33,9 @@ describe('relatedAssets', () => {
     'assets/minecraft/sounds/mob/endermen/stare.ogg',
     'assets/minecraft/textures/block/fire_0.png',
     'assets/minecraft/textures/block/fire_0.png.mcmeta',
+    'assets/minecraft/textures/block/diamond_ore.png',
+    'assets/minecraft/textures/block/diamond_ore_n.png',
+    'assets/minecraft/textures/block/diamond_ore_s.png',
   ].map(makeAsset);
 
   it('links acacia door top to bottom part, item icon, models, blockstate, and door sounds', () => {
@@ -83,5 +86,21 @@ describe('relatedAssets', () => {
     );
     expect(related[0]?.entry.path).toBe('assets/minecraft/textures/block/fire_0.png.mcmeta');
     expect(related[0]?.relation).toBe('Animation Metadata');
+  });
+
+  it('links LabPBR 1.3 _n.png and _s.png companion maps bidirectionally', () => {
+    const fromDiffuse = findRelatedAssets(
+      'assets/minecraft/textures/block/diamond_ore.png',
+      sampleAssets
+    );
+    expect(fromDiffuse.some((r) => r.entry.path === 'assets/minecraft/textures/block/diamond_ore_n.png' && r.relation === 'LabPBR Normal / POM')).toBe(true);
+    expect(fromDiffuse.some((r) => r.entry.path === 'assets/minecraft/textures/block/diamond_ore_s.png' && r.relation === 'LabPBR Specular')).toBe(true);
+
+    const fromNormal = findRelatedAssets(
+      'assets/minecraft/textures/block/diamond_ore_n.png',
+      sampleAssets
+    );
+    expect(fromNormal[0]?.entry.path).toBe('assets/minecraft/textures/block/diamond_ore.png');
+    expect(fromNormal[0]?.relation).toBe('Diffuse Base Texture');
   });
 });
