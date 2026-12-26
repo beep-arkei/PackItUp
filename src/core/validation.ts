@@ -1,5 +1,6 @@
 import type { AssetEntry, ValidationIssue } from './types';
 import { validateItemDefinitionJson } from './itemDefinitions';
+import { validateFontJson } from './fontStudio';
 
 export function validateJsonText(path: string, rawJson: string): ValidationIssue | null {
   try {
@@ -96,9 +97,11 @@ export function validateAssets(
   const issues: ValidationIssue[] = [];
   const byPath = new Map<string, AssetEntry>();
   const knownModelPaths = new Set<string>();
+  const knownAssetPaths = new Set<string>();
   for (const a of assets) {
     byPath.set(a.path, a);
     const lower = a.path.replace(/\\/g, '/').toLowerCase();
+    knownAssetPaths.add(lower);
     if (lower.includes('/models/') && lower.endsWith('.json')) {
       knownModelPaths.add(lower);
     }
@@ -152,8 +155,13 @@ export function validateAssets(
       const issue = validateJsonText(asset.path, rawJson);
       if (issue) {
         issues.push(issue);
-      } else if (asset.path.replace(/\\/g, '/').toLowerCase().includes('/items/')) {
-        issues.push(...validateItemDefinitionJson(asset.path, rawJson, knownModelPaths));
+      } else {
+        const lowerJsonPath = asset.path.replace(/\\/g, '/').toLowerCase();
+        if (lowerJsonPath.includes('/items/')) {
+          issues.push(...validateItemDefinitionJson(asset.path, rawJson, knownModelPaths));
+        } else if (lowerJsonPath.includes('/font/')) {
+          issues.push(...validateFontJson(asset.path, rawJson, knownAssetPaths));
+        }
       }
     }
   }

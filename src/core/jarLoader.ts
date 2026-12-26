@@ -21,6 +21,8 @@ export function mimeFromPath(path: string): string {
   if (lower.endsWith('.flac')) return 'audio/flac';
   if (lower.endsWith('.json') || lower.endsWith('.mcmeta')) return 'application/json';
   if (lower.endsWith('.txt') || lower.endsWith('.fsh') || lower.endsWith('.vsh')) return 'text/plain';
+  if (lower.endsWith('.ttf')) return 'font/ttf';
+  if (lower.endsWith('.otf')) return 'font/otf';
   return 'application/octet-stream';
 }
 

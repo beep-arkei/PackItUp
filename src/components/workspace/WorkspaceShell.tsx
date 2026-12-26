@@ -19,7 +19,7 @@ import { LangEditor } from '../editors/LangEditor';
 import { TextsEditor } from '../editors/TextsEditor';
 import { PackMcmetaEditor } from '../editors/PackMcmetaEditor';
 import { ColormapEditor } from '../editors/ColormapEditor';
-import { FontGlyphEditor } from '../editors/FontGlyphEditor';
+import { FontEmojiStudio } from '../editors/font/FontEmojiStudio';
 import { TitleScreenStudio } from '../editors/titlescreen/TitleScreenStudio';
 import { HudGuiStudio } from '../editors/hudgui/HudGuiStudio';
 import { PaintingStudio } from '../editors/painting/PaintingStudio';
@@ -28,6 +28,7 @@ import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
 import { HUD_GUI_STUDIO_PATH } from '../../core/hudGui';
 import { PAINTING_STUDIO_PATH } from '../../core/paintings';
 import { BIOME_DIORAMA_STUDIO_PATH } from '../../core/biomeDiorama';
+import { FONT_STUDIO_PATH } from '../../core/fontStudio';
 
 export const WorkspaceShell: React.FC = () => {
   const {
@@ -154,6 +155,7 @@ export const WorkspaceShell: React.FC = () => {
     if (activePath === HUD_GUI_STUDIO_PATH) return <HudGuiStudio />;
     if (activePath === PAINTING_STUDIO_PATH) return <PaintingStudio />;
     if (activePath === BIOME_DIORAMA_STUDIO_PATH) return <BiomeDioramaView />;
+    if (activePath === FONT_STUDIO_PATH) return <FontEmojiStudio />;
     if (lower === 'pack.mcmeta') return <PackMcmetaEditor />;
     if (lower.includes('/colormap/') && lower.endsWith('.png') && !forcePixelForColormap) {
       return <ColormapEditor path={activePath} onSwitchToPixel={() => setForcePixelForColormap(true)} />;
@@ -170,7 +172,7 @@ export const WorkspaceShell: React.FC = () => {
     if (lower.includes('/items/') && lower.endsWith('.json')) return <ItemDefinitionEditor path={activePath} />;
     if (lower.includes('/blockstates/') && lower.endsWith('.json')) return <BlockstateEditor path={activePath} />;
     if (lower.includes('/lang/') && lower.endsWith('.json')) return <LangEditor path={activePath} />;
-    if (lower.includes('/font/') && lower.endsWith('.json')) return <FontGlyphEditor path={activePath} />;
+    if (lower.includes('/font/') && lower.endsWith('.json')) return <FontEmojiStudio initialFontPath={activePath} />;
     if (lower.endsWith('.txt')) return <TextsEditor path={activePath} />;
     if (
       lower.endsWith('.json') ||
@@ -226,7 +228,8 @@ export const WorkspaceShell: React.FC = () => {
         activePath !== TITLE_SCREEN_STUDIO_PATH &&
         activePath !== HUD_GUI_STUDIO_PATH &&
         activePath !== PAINTING_STUDIO_PATH &&
-        activePath !== BIOME_DIORAMA_STUDIO_PATH && (
+        activePath !== BIOME_DIORAMA_STUDIO_PATH &&
+        activePath !== FONT_STUDIO_PATH && (
           <DockablePanel id="related-files" title="Related Files">
             <RelatedFilesPanel activePath={activePath} />
           </DockablePanel>

@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'diorama' | 'pack-tools' | 'quick-tweaks' | 'release-toolkit' | 'navigation';
+  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'diorama' | 'font-emoji' | 'pack-tools' | 'quick-tweaks' | 'release-toolkit' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -193,6 +193,21 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       'Click Capture PNG for a crisp snapshot; the render loop pauses automatically whenever the tab is hidden or scrolled out of view.',
     ],
     keywords: ['diorama', 'biome', 'sandbox', 'overworld', 'cave', 'mine', 'nether', 'time of day', 'sunset', 'night', 'pitch black', 'colormap', 'grass', 'foliage', 'swap', 'screenshot', 'png', 'pbr'],
+  },
+  {
+    id: 'font-emoji',
+    title: 'Font & Emoji Studio',
+    shortLabel: 'Font & Emojis',
+    summary:
+      'Create custom PUA Unicode chat emojis, sprite-sheet glyph grids, .ttf/.otf TrueType font imports, and negative-space HUD offsets with a 4-context live Minecraft text sandbox.',
+    points: [
+      'Auto-allocates collision-free Private Use Area codepoints (U+E000–U+F8FF) for single 1×1 icons or multi-character sprite-sheet grids (e.g. 4×4).',
+      'Upload PNGs, paste images (Ctrl+V), Pixelize oversized art (8×8–32×32), or click Draw in Pixel Studio to create a blank transparent glyph canvas.',
+      'Adjust ascent and height with a zoomed live baseline alignment overlay; flags ascent > height crashes immediately with a 1-click fix.',
+      'Import .ttf or .otf fonts stored in assets/minecraft/font/ with live browser FontFace previews, size/oversample/shift/skip controls, and 1-click HUD negative space presets (-1 to -32px).',
+      'Copy the raw character, \\uE000 escape, or /tellraw test command with one click, and audition § color codes + custom emojis across Chat Box, Item Tooltip, Wooden Sign, and Actionbar / Title previews.',
+    ],
+    keywords: ['font', 'emoji', 'unicode', 'pua', 'e000', 'bitmap', 'glyph', 'ttf', 'otf', 'truetype', 'space', 'negative', 'ascent', 'height', 'tellraw', 'tooltip', 'sign', 'chat', 'actionbar', 'sprite sheet'],
   },
   {
     id: 'navigation',

@@ -6,6 +6,7 @@ import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
 import { HUD_GUI_STUDIO_PATH } from '../../core/hudGui';
 import { PAINTING_STUDIO_PATH } from '../../core/paintings';
 import { BIOME_DIORAMA_STUDIO_PATH } from '../../core/biomeDiorama';
+import { FONT_STUDIO_PATH } from '../../core/fontStudio';
 import { PackItUpLogo } from '../ui/PackItUpLogo';
 import { UpdateTopBarPill } from '../ui/UpdateControls';
 import { useWorkspaceLayout } from '../../state/WorkspaceLayoutContext';
@@ -152,6 +153,12 @@ export const TopMenuBar: React.FC = () => {
         checked: activePath === BIOME_DIORAMA_STUDIO_PATH,
         disabled: !activeProject,
         action: () => setActivePath(BIOME_DIORAMA_STUDIO_PATH),
+      },
+      {
+        label: 'Font & Emoji Studio',
+        checked: activePath === FONT_STUDIO_PATH,
+        disabled: !activeProject,
+        action: () => setActivePath(FONT_STUDIO_PATH),
       },
       { divider: true },
       {
