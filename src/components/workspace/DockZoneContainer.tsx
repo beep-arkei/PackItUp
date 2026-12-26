@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import type { DockPanelId, DockZone } from '../../core/workspaceLayout';
 import { useWorkspaceLayout } from '../../state/WorkspaceLayoutContext';
 import { PixelIcon } from '../ui/PixelIcon';
@@ -77,6 +77,7 @@ export const DockZoneContainer: React.FC<DockZoneContainerProps> = ({
   const [zoneHover, setZoneHover] = useState(false);
   const [dropBeforeOrder, setDropBeforeOrder] = useState<number | null>(null);
   const [tabHoverId, setTabHoverId] = useState<DockPanelId | null>(null);
+  const zoneRef = useRef<HTMLDivElement>(null);
 
   const groups = useMemo<DockItemGroup[]>(() => {
     const activeInZone = Array.from(mountedPanels)
@@ -133,13 +134,18 @@ export const DockZoneContainer: React.FC<DockZoneContainerProps> = ({
     const startPos = isHorizontal ? e.clientX : e.clientY;
     const w1 = layout.panels[firstId].weight;
     const w2 = layout.panels[secondId].weight;
-    const total = w1 + w2;
+    const totalPairWeight = w1 + w2;
+    const zoneSizePx = isHorizontal
+      ? Math.max(120, zoneRef.current?.clientWidth ?? 600)
+      : Math.max(120, zoneRef.current?.clientHeight ?? 500);
+    const totalActiveWeight = groups.reduce((sum, g) => (g.collapsed ? sum : sum + g.weight), 0) || 1;
+    const pxPerWeight = zoneSizePx / totalActiveWeight;
     const onMove = (ev: PointerEvent) => {
-      const delta = (isHorizontal ? ev.clientX : ev.clientY) - startPos;
-      const shift = delta / 180;
-      const next1 = Math.max(0.45, Math.min(total - 0.45, w1 + shift));
+      const deltaPx = (isHorizontal ? ev.clientX : ev.clientY) - startPos;
+      const shift = deltaPx / Math.max(40, pxPerWeight);
+      const next1 = Math.max(0.25, Math.min(totalPairWeight - 0.25, w1 + shift));
       setPanelWeight(firstId, next1);
-      setPanelWeight(secondId, total - next1);
+      setPanelWeight(secondId, totalPairWeight - next1);
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
@@ -151,6 +157,7 @@ export const DockZoneContainer: React.FC<DockZoneContainerProps> = ({
 
   return (
     <div
+      ref={zoneRef}
       style={style}
       onDragOver={(e) => {
         if (!draggingPanelId) return;

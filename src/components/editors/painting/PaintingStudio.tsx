@@ -12,6 +12,7 @@ import {
 import type { AssetStatus } from '../../../core/types';
 import { decodePngRgba, encodePngRgba } from '../../../core/pngCodec';
 import { useProject } from '../../../state/ProjectContext';
+import { useResizableSplit } from '../../../core/useResizableSplit';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { ContextMenu, type ContextMenuItem } from '../../ui/ContextMenu';
@@ -71,6 +72,21 @@ export const PaintingStudio: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const gallerySplit = useResizableSplit({
+    initial: 270,
+    min: 200,
+    max: 480,
+    axis: 'x',
+    storageKey: 'packitup:split:painting-gallery',
+  });
+  const inspectorSplit = useResizableSplit({
+    initial: 280,
+    min: 220,
+    max: 520,
+    axis: 'x',
+    invert: true,
+    storageKey: 'packitup:split:painting-inspector',
+  });
   const [sizeFilter, setSizeFilter] = useState<string>('all');
   const [backdrop, setBackdrop] = useState<WallBackdropMode>('grid');
   const [wallZoom, setWallZoom] = useState(3);
@@ -514,7 +530,10 @@ export const PaintingStudio: React.FC = () => {
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* Left Gallery Pane */}
-          <div className="w-[270px] shrink-0 flex flex-col bg-[#18181b] border-r border-[#2e2e33] min-h-0">
+          <div
+            style={{ width: gallerySplit.size }}
+            className="shrink-0 flex flex-col bg-[#18181b] border-r border-[#2e2e33] min-h-0"
+          >
             <div className="p-2.5 border-b border-[#2e2e33] flex flex-col gap-2 bg-[#141417]">
               <div className="flex items-center h-7 px-2 gap-1.5 bg-[#0e0e10] border border-[#2e2e33] rounded-[2px] focus-within:border-[#d99b38]">
                 <PixelIcon name="search" size={16} className="text-[#71717a] scale-90" />
@@ -618,6 +637,12 @@ export const PaintingStudio: React.FC = () => {
             </div>
           </div>
 
+          <div
+            onPointerDown={gallerySplit.handlePointerDown}
+            data-dragging={gallerySplit.dragging}
+            className="dock-splitter-col"
+          />
+
           {/* Center Virtual Minecraft Wall Preview */}
           <div className="flex-1 min-w-0 flex flex-col bg-[#0e0e10] overflow-hidden">
             <div className="h-9 px-3 shrink-0 flex items-center justify-between gap-2 bg-[#141417] border-b border-[#2e2e33]">
@@ -716,8 +741,16 @@ export const PaintingStudio: React.FC = () => {
             </div>
           </div>
 
+          <div
+            onPointerDown={inspectorSplit.handlePointerDown}
+            data-dragging={inspectorSplit.dragging}
+            className="dock-splitter-col"
+          />
           {/* Right Inspector Panel */}
-          <aside className="w-[280px] shrink-0 flex flex-col bg-[#18181b] border-l border-[#2e2e33] p-3 gap-3 overflow-auto">
+          <aside
+            style={{ width: inspectorSplit.size }}
+            className="shrink-0 flex flex-col bg-[#18181b] border-l border-[#2e2e33] p-3 gap-3 overflow-auto"
+          >
             {selected ? (
               <>
                 <div className="pb-2.5 border-b border-[#2e2e33]">

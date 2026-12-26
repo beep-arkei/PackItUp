@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../../state/ProjectContext';
+import { useResizableSplit } from '../../../core/useResizableSplit';
 import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import type { AssetStatus } from '../../../core/types';
 import { renderMultiTrackAndEncodeOgg } from './oggEncoder';
@@ -50,6 +51,13 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
 
   const assetEntry = assets.find((a) => a.path === path);
   const currentStatus: AssetStatus = assetEntry?.status ?? 'vanilla';
+  const eventListSplit = useResizableSplit({
+    initial: 270,
+    min: 180,
+    max: 520,
+    axis: 'x',
+    storageKey: 'packitup:split:sounds-list',
+  });
 
   const availableOggs = useMemo(
     () =>
@@ -304,7 +312,10 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
       ) : (
         <div className="flex-1 min-h-0 flex">
           {/* Event List */}
-          <div className="w-[270px] shrink-0 border-r border-[var(--border)] bg-[var(--bg-panel)] flex flex-col">
+          <div
+            style={{ width: eventListSplit.size }}
+            className="shrink-0 border-r border-[var(--border)] bg-[var(--bg-panel)] flex flex-col"
+          >
             <div className="p-2 border-b border-[var(--border)] flex flex-col gap-1.5">
               <input
                 type="text"
@@ -363,6 +374,12 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
               })}
             </div>
           </div>
+
+          <div
+            onPointerDown={eventListSplit.handlePointerDown}
+            data-dragging={eventListSplit.dragging}
+            className="dock-splitter-col"
+          />
 
           {/* Event Detail */}
           <div className="flex-1 min-w-0 overflow-auto p-4 bg-[var(--bg-canvas)]">

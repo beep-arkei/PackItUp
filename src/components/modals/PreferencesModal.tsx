@@ -1,6 +1,13 @@
 import React from 'react';
 import { useProject } from '../../state/ProjectContext';
-import type { ThemeId } from '../../core/types';
+import { UI_SCALE_STEPS, type ThemeId, type UiFontSize } from '../../core/types';
+
+const FONT_SIZE_PRESETS: { id: UiFontSize; short: string; label: string }[] = [
+  { id: 'compact', short: 'S', label: 'Compact (11.5px)' },
+  { id: 'default', short: 'M', label: 'Default (13px)' },
+  { id: 'large', short: 'L', label: 'Large (14.5px)' },
+  { id: 'xlarge', short: 'XL', label: 'Extra Large (16px)' },
+];
 import { ToolButton } from '../ui/ToolButton';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { PixelIcon } from '../ui/PixelIcon';
@@ -108,6 +115,80 @@ export const PreferencesModal: React.FC = () => {
                   Reset
                 </ToolButton>
               )}
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-[var(--border)] flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <span className="inspector-heading">Interface &amp; Display</span>
+              {(preferences.uiScale !== 100 || preferences.fontSize !== 'default') && (
+                <ToolButton
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => updatePreferences({ uiScale: 100, fontSize: 'default' })}
+                >
+                  Reset to Default
+                </ToolButton>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[var(--text-secondary)]">UI Scale</span>
+                <span className="font-mono-tech text-[var(--accent)]">{preferences.uiScale}%</span>
+              </div>
+              <input
+                type="range"
+                min={80}
+                max={150}
+                step={5}
+                value={preferences.uiScale}
+                onChange={(e) => updatePreferences({ uiScale: Number(e.target.value) })}
+                className="studio-slider w-full"
+              />
+              <div className="flex flex-wrap gap-1">
+                {UI_SCALE_STEPS.map((pct) => (
+                  <ToolButton
+                    key={pct}
+                    size="xs"
+                    active={preferences.uiScale === pct}
+                    onClick={() => updatePreferences({ uiScale: pct })}
+                    className="font-mono-tech"
+                  >
+                    {pct}%
+                  </ToolButton>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[var(--text-secondary)]">Font Size</span>
+                <span className="font-mono-tech text-[var(--text-muted)]">
+                  {FONT_SIZE_PRESETS.find((p) => p.id === preferences.fontSize)?.label ?? 'Default'}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {FONT_SIZE_PRESETS.map((opt) => (
+                  <ToolButton
+                    key={opt.id}
+                    size="sm"
+                    active={preferences.fontSize === opt.id}
+                    onClick={() => updatePreferences({ fontSize: opt.id })}
+                    className="font-mono-tech"
+                    title={opt.label}
+                  >
+                    {opt.short} · {opt.label.split(' ')[0]}
+                  </ToolButton>
+                ))}
+              </div>
+            </div>
+
+            <div className="px-2.5 py-2 bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px] flex items-center justify-between gap-2 text-[var(--text-secondary)]">
+              <span>Preview: assets/minecraft/textures/block/stone.png</span>
+              <span className="font-mono-tech text-[10px] text-[var(--text-muted)] shrink-0">
+                {preferences.uiScale}% · {preferences.fontSize}
+              </span>
             </div>
           </div>
 

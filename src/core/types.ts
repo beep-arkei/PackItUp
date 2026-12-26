@@ -107,6 +107,10 @@ export interface ValidationIssue {
   message: string;
 }
 
+export type UiFontSize = 'compact' | 'default' | 'large' | 'xlarge';
+
+export const UI_SCALE_STEPS = [80, 90, 100, 110, 125, 140, 150] as const;
+
 export interface PreferencesState {
   theme: ThemeId;
   customAccent: string | null;
@@ -117,6 +121,8 @@ export interface PreferencesState {
   dismissedOggBanner: boolean;
   pushMode: 'auto-reload' | 'silent';
   pushReturnFocus: boolean;
+  uiScale: number;
+  fontSize: UiFontSize;
 }
 
 export interface StatusBarTelemetry {
@@ -156,6 +162,8 @@ export const DEFAULT_PREFERENCES: PreferencesState = {
   dismissedOggBanner: false,
   pushMode: 'auto-reload',
   pushReturnFocus: false,
+  uiScale: 100,
+  fontSize: 'default',
 };
 
 export const RESOLUTION_OPTIONS = [16, 32, 64, 128, 256, 512];

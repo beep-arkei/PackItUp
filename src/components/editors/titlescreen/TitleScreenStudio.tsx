@@ -10,6 +10,7 @@ import { smartFitLogoRgba, type RgbaImage } from '../../../core/panoramaSlicer';
 import { decodePngRgba, encodePngRgba } from '../../../core/pngCodec';
 import { MC_COLOR_CODES, MC_FORMAT_CODES } from '../../../core/minecraftText';
 import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
+import { useResizableSplit } from '../../../core/useResizableSplit';
 import { useProject } from '../../../state/ProjectContext';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
@@ -96,6 +97,14 @@ export const TitleScreenStudio: React.FC = () => {
   } = useProject();
 
   const [tab, setTab] = useState<TitleScreenTab>('panorama');
+  const inspectorSplit = useResizableSplit({
+    initial: 380,
+    min: 280,
+    max: 640,
+    axis: 'x',
+    invert: true,
+    storageKey: 'packitup:split:title-inspector',
+  });
   const [previewLoadingScreen, setPreviewLoadingScreen] = useState(false);
   const [monochromeLoading, setMonochromeLoading] = useState(false);
   const [showSafeZones, setShowSafeZones] = useState(false);
@@ -660,7 +669,16 @@ export const TitleScreenStudio: React.FC = () => {
 
         {/* Right Docked Inspector */}
         {!expanded && (
-          <aside className="w-[380px] shrink-0 h-full flex flex-col bg-[var(--bg-panel)] border-l border-[var(--border)] min-h-0">
+          <>
+          <div
+            onPointerDown={inspectorSplit.handlePointerDown}
+            data-dragging={inspectorSplit.dragging}
+            className="dock-splitter-col"
+          />
+          <aside
+            style={{ width: inspectorSplit.size }}
+            className="shrink-0 h-full flex flex-col bg-[var(--bg-panel)] border-l border-[var(--border)] min-h-0"
+          >
             {/* Flush Bottom-Bordered Tab Strip */}
             <div className="h-8 shrink-0 flex border-b border-[var(--border)] bg-[var(--bg-app)]">
               {INSPECTOR_TABS.map((t) => (
@@ -1003,6 +1021,7 @@ export const TitleScreenStudio: React.FC = () => {
               </div>
             )}
           </aside>
+          </>
         )}
       </div>
 

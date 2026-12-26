@@ -50,7 +50,7 @@ export const FxRackPanel: React.FC<FxRackPanelProps> = ({
   };
 
   return (
-    <aside className="w-[290px] shrink-0 h-full overflow-auto bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-2.5">
+    <aside className="w-full h-full overflow-auto bg-[var(--bg-panel)] p-3 flex flex-col gap-2.5">
       <div className="flex items-center justify-between pb-1 border-b border-[var(--border)]">
         <span className="inspector-heading">FX Rack (Live + Export)</span>
         <ToolButton size="xs" variant="ghost" onClick={onReset}>

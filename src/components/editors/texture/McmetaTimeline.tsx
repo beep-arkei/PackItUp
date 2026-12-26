@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useResizableSplit } from '../../../core/useResizableSplit';
 import { PrecisionSlider } from '../../ui/PrecisionSlider';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { ToolButton } from '../../ui/ToolButton';
@@ -30,6 +31,22 @@ export const McmetaTimeline: React.FC<McmetaTimelineProps> = ({
   const [playing, setPlaying] = useState(true);
   const [playIdx, setPlayIdx] = useState(0);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const sideSplit = useResizableSplit({
+    initial: 260,
+    min: 200,
+    max: 460,
+    axis: 'x',
+    invert: true,
+    storageKey: 'packitup:split:mcmeta-side',
+  });
+  const timelineSplit = useResizableSplit({
+    initial: 116,
+    min: 84,
+    max: 320,
+    axis: 'y',
+    invert: true,
+    storageKey: 'packitup:split:mcmeta-timeline',
+  });
 
   const previewRef = useRef<HTMLCanvasElement>(null);
 
@@ -151,8 +168,16 @@ export const McmetaTimeline: React.FC<McmetaTimelineProps> = ({
           </div>
         </div>
 
+        <div
+          onPointerDown={sideSplit.handlePointerDown}
+          data-dragging={sideSplit.dragging}
+          className="dock-splitter-col"
+        />
         {/* Settings Inspector */}
-        <aside className="w-[260px] shrink-0 bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-4">
+        <aside
+          style={{ width: sideSplit.size }}
+          className="shrink-0 bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-4 overflow-auto"
+        >
           <div className="inspector-heading">Animation (.mcmeta)</div>
           <div className="font-mono-tech text-[10px] text-[var(--text-muted)] truncate">
             {texturePath}.mcmeta
@@ -186,8 +211,16 @@ export const McmetaTimeline: React.FC<McmetaTimelineProps> = ({
         </aside>
       </div>
 
+      <div
+        onPointerDown={timelineSplit.handlePointerDown}
+        data-dragging={timelineSplit.dragging}
+        className="dock-splitter-row"
+      />
       {/* Horizontal Frame Timeline */}
-      <div className="h-[116px] shrink-0 bg-[var(--bg-panel)] border-t border-[var(--border)] p-2 flex flex-col gap-1.5">
+      <div
+        style={{ height: timelineSplit.size }}
+        className="shrink-0 bg-[var(--bg-panel)] border-t border-[var(--border)] p-2 flex flex-col gap-1.5"
+      >
         <div className="flex items-center justify-between">
           <span className="inspector-heading">Frames ({frameOrder.length}) — Drag to Reorder</span>
         </div>

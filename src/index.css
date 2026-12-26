@@ -30,7 +30,29 @@
   --checker-b: #141417;
   --scrollbar-thumb: #38383f;
   --scrollbar-thumb-hover: #4e4e57;
+  --font-size-ui: 13px;
+  --font-size-mono: 11.5px;
   color-scheme: dark;
+}
+
+html[data-font-size="compact"] {
+  --font-size-ui: 11.5px;
+  --font-size-mono: 10.5px;
+}
+
+html[data-font-size="default"] {
+  --font-size-ui: 13px;
+  --font-size-mono: 11.5px;
+}
+
+html[data-font-size="large"] {
+  --font-size-ui: 14.5px;
+  --font-size-mono: 13px;
+}
+
+html[data-font-size="xlarge"] {
+  --font-size-ui: 16px;
+  --font-size-mono: 14.5px;
 }
 
 [data-theme="obsidian-slate"] {
@@ -142,7 +164,7 @@
     background-color: var(--bg-app);
     color: var(--text-primary);
     font-family: "Inter", "Geist", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    font-size: 13px;
+    font-size: var(--font-size-ui);
     line-height: 1.4;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;

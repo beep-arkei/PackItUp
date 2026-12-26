@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useResizableSplit } from '../../../core/useResizableSplit';
 import {
   BOSS_BAR_COLORS,
   BOSS_BAR_NOTCHES,
@@ -76,6 +77,14 @@ export const HudSimulatorTab: React.FC<HudSimulatorTabProps> = ({
   const { readAssetData, assets } = useProject();
 
   const [selectedGroup, setSelectedGroup] = useState<HudElementGroup>('hotbar');
+  const sideSplit = useResizableSplit({
+    initial: 300,
+    min: 220,
+    max: 520,
+    axis: 'x',
+    invert: true,
+    storageKey: 'packitup:split:hud-inspector',
+  });
   const [darkBackdrop, setDarkBackdrop] = useState(true);
   const [activeSlot, setActiveSlot] = useState(0);
   const [showOffhand, setShowOffhand] = useState(true);
@@ -801,8 +810,16 @@ export const HudSimulatorTab: React.FC<HudSimulatorTabProps> = ({
         </div>
       </div>
 
+      <div
+        onPointerDown={sideSplit.handlePointerDown}
+        data-dragging={sideSplit.dragging}
+        className="dock-splitter-col"
+      />
       {/* Right Element Sprite Inspector */}
-      <div className="w-[300px] shrink-0 flex flex-col bg-[#18181b] border-l border-[#2e2e33] min-h-0">
+      <div
+        style={{ width: sideSplit.size }}
+        className="shrink-0 flex flex-col bg-[#18181b] border-l border-[#2e2e33] min-h-0"
+      >
         <div className="p-2.5 border-b border-[#2e2e33] bg-[#121214]">
           <div className="font-mono-tech text-[10px] uppercase text-[#71717a]">Selected Element</div>
           <div className="text-xs font-semibold text-[#f4f4f5] mt-0.5">{GROUP_LABELS[selectedGroup]}</div>

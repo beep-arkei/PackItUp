@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useResizableSplit } from '../../../core/useResizableSplit';
 import {
   DARK_MODE_PRESETS,
   applyDarkModeGuiRgba,
@@ -49,6 +50,13 @@ export const DarkModeGuiTab: React.FC<DarkModeGuiTabProps> = ({ onApplied }) => 
     useProject();
 
   const [options, setOptions] = useState<DarkModeOptions>(DARK_MODE_PRESETS.obsidian.options);
+  const ctrlSplit = useResizableSplit({
+    initial: 330,
+    min: 240,
+    max: 520,
+    axis: 'x',
+    storageKey: 'packitup:split:darkmode-gui',
+  });
   const [scope, setScope] = useState<DarkModeScope>({
     containers: true,
     widgets: true,
@@ -221,7 +229,10 @@ export const DarkModeGuiTab: React.FC<DarkModeGuiTabProps> = ({ onApplied }) => 
   return (
     <div className="flex-1 min-h-0 flex overflow-hidden">
       {/* Left Controls */}
-      <div className="w-[330px] shrink-0 p-3 flex flex-col gap-3.5 bg-[#18181b] border-r border-[#2e2e33] overflow-auto">
+      <div
+        style={{ width: ctrlSplit.size }}
+        className="shrink-0 p-3 flex flex-col gap-3.5 bg-[#18181b] border-r border-[#2e2e33] overflow-auto"
+      >
         <div>
           <div className="font-mono-tech text-[10px] uppercase text-[#71717a] mb-1.5">Presets</div>
           <div className="grid grid-cols-2 gap-1.5">
@@ -376,6 +387,12 @@ export const DarkModeGuiTab: React.FC<DarkModeGuiTabProps> = ({ onApplied }) => 
           )}
         </div>
       </div>
+
+      <div
+        onPointerDown={ctrlSplit.handlePointerDown}
+        data-dragging={ctrlSplit.dragging}
+        className="dock-splitter-col"
+      />
 
       {/* Right Before / After Live Previews */}
       <div className="flex-1 min-w-0 p-4 bg-[#0e0e10] overflow-auto flex flex-col gap-3">

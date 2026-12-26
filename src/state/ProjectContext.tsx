@@ -270,7 +270,27 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (section) setHelpSection(section);
     setActiveModal('help-center');
   }, []);
-  const [preferences, setPreferences] = useState<PreferencesState>(DEFAULT_PREFERENCES);
+  const [preferences, setPreferences] = useState<PreferencesState>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('packitup:ui-display:v1') : null;
+      if (!raw) return DEFAULT_PREFERENCES;
+      const parsed = JSON.parse(raw) as Partial<PreferencesState>;
+      const uiScale =
+        typeof parsed.uiScale === 'number' && Number.isFinite(parsed.uiScale)
+          ? Math.max(80, Math.min(150, Math.round(parsed.uiScale)))
+          : DEFAULT_PREFERENCES.uiScale;
+      const fontSize =
+        parsed.fontSize === 'compact' ||
+        parsed.fontSize === 'default' ||
+        parsed.fontSize === 'large' ||
+        parsed.fontSize === 'xlarge'
+          ? parsed.fontSize
+          : DEFAULT_PREFERENCES.fontSize;
+      return { ...DEFAULT_PREFERENCES, uiScale, fontSize };
+    } catch {
+      return DEFAULT_PREFERENCES;
+    }
+  });
 
   const [telemetry, setTelemetry] = useState<StatusBarTelemetry>({
     cursorX: null,
@@ -453,6 +473,28 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [preferences.theme, preferences.customAccent]);
 
+  // Apply independent UI Scale (Electron zoomFactor / Web rem scaling) & Font Size
+  useEffect(() => {
+    const root = document.documentElement;
+    const clampedScale = Math.max(80, Math.min(150, Math.round(preferences.uiScale || 100)));
+    root.setAttribute('data-font-size', preferences.fontSize || 'default');
+    const bridge = getDesktopBridge();
+    if (bridge?.setZoomFactor) {
+      bridge.setZoomFactor(clampedScale / 100);
+      root.style.fontSize = '';
+    } else {
+      root.style.fontSize = `${(16 * clampedScale) / 100}px`;
+    }
+    try {
+      window.localStorage.setItem(
+        'packitup:ui-display:v1',
+        JSON.stringify({ uiScale: clampedScale, fontSize: preferences.fontSize || 'default' })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [preferences.uiScale, preferences.fontSize]);
+
   // Sync browser popstate routing (/ vs /app)
   useEffect(() => {
     if (isDesktop) return;
@@ -496,7 +538,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         void bridge.setSplashStatus?.('Checking .minecraft & sound indexes...');
         const env = await bridge.getEnvironment();
         if (cancelled) return;
-        setAppVersion(env.appVersion || '1.0.8');
+        setAppVersion(env.appVersion || '1.1.0');
         setNativeMinecraftPath(env.defaultMinecraftPath);
         setNativeMinecraftExists(env.defaultMinecraftExists);
         if (env.defaultMinecraftExists) {
@@ -577,9 +619,25 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         getAllProjects(),
         getPreferences(),
       ]);
+      const bridge = getDesktopBridge();
+      const uiSettings = bridge?.readUiSettings ? await bridge.readUiSettings().catch(() => null) : null;
+      const mergedPrefs: PreferencesState = { ...loadedPrefs };
+      if (uiSettings) {
+        if (typeof uiSettings.uiScale === 'number' && Number.isFinite(uiSettings.uiScale)) {
+          mergedPrefs.uiScale = Math.max(80, Math.min(150, Math.round(uiSettings.uiScale)));
+        }
+        if (
+          uiSettings.fontSize === 'compact' ||
+          uiSettings.fontSize === 'default' ||
+          uiSettings.fontSize === 'large' ||
+          uiSettings.fontSize === 'xlarge'
+        ) {
+          mergedPrefs.fontSize = uiSettings.fontSize;
+        }
+      }
       setJars(loadedJars);
       setProjects(loadedProjects);
-      setPreferences(loadedPrefs);
+      setPreferences(mergedPrefs);
     } catch (err) {
       console.error('Failed loading IndexedDB library', err);
     }
@@ -592,7 +650,16 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updatePreferences = useCallback((patch: Partial<PreferencesState>) => {
     setPreferences((prev) => {
       const next = { ...prev, ...patch };
+      if (typeof next.uiScale === 'number') {
+        next.uiScale = Math.max(80, Math.min(150, Math.round(next.uiScale)));
+      }
       void savePreferences(next);
+      if (patch.uiScale !== undefined || patch.fontSize !== undefined) {
+        const bridge = getDesktopBridge();
+        if (bridge?.writeUiSettings) {
+          void bridge.writeUiSettings({ uiScale: next.uiScale, fontSize: next.fontSize });
+        }
+      }
       return next;
     });
   }, []);
@@ -1714,6 +1781,48 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         e.preventDefault();
         setActiveModal(null);
         return;
+      }
+      // UI Scale shortcuts: Ctrl+Alt+= / - / 0 always active; Ctrl+= / - / 0 when outside Pixel Canvas
+      if (e.ctrlKey || e.metaKey) {
+        const targetEl = e.target as HTMLElement | null;
+        const inPixelCanvas = Boolean(
+          targetEl?.closest?.('[data-pixel-canvas]') ||
+            document.activeElement?.closest?.('[data-pixel-canvas]')
+        );
+        const allowPlain = !e.shiftKey && !e.altKey && !inPixelCanvas;
+        const allowAlt = !e.shiftKey && e.altKey;
+        if (allowPlain || allowAlt) {
+          const steps = [80, 90, 100, 110, 125, 140, 150];
+          if (e.key === '=' || e.key === '+') {
+            e.preventDefault();
+            setPreferences((prev) => {
+              const cur = prev.uiScale || 100;
+              const nextVal = steps.find((s) => s > cur) ?? 150;
+              const next = { ...prev, uiScale: nextVal };
+              void savePreferences(next);
+              void getDesktopBridge()?.writeUiSettings?.({ uiScale: nextVal, fontSize: next.fontSize });
+              return next;
+            });
+            return;
+          }
+          if (e.key === '-' || e.key === '_') {
+            e.preventDefault();
+            setPreferences((prev) => {
+              const cur = prev.uiScale || 100;
+              const nextVal = [...steps].reverse().find((s) => s < cur) ?? 80;
+              const next = { ...prev, uiScale: nextVal };
+              void savePreferences(next);
+              void getDesktopBridge()?.writeUiSettings?.({ uiScale: nextVal, fontSize: next.fontSize });
+              return next;
+            });
+            return;
+          }
+          if (e.key === '0') {
+            e.preventDefault();
+            updatePreferences({ uiScale: 100 });
+            return;
+          }
+        }
       }
       if (screen !== 'workspace' || !activeProject) return;
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {

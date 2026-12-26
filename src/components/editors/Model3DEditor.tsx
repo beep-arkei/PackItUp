@@ -22,6 +22,7 @@ import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
 import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
 import { ItemDefinitionEditor } from './ItemDefinitionEditor';
+import { DockablePanel } from '../workspace/DockablePanel';
 
 const DISPLAY_SLOTS: { id: DisplaySlot; label: string }[] = [
   { id: 'firstperson_righthand', label: '1st Person R' },
@@ -223,6 +224,7 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
       if (nw > 0 && nh > 0) {
         camera.aspect = nw / nh;
         camera.updateProjectionMatrix();
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.setSize(nw, nh);
       }
     });
@@ -503,8 +505,9 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
             </div>
           </div>
 
-          {/* Inspector Sidebar */}
-          <aside className="w-[310px] shrink-0 h-full overflow-auto bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-4 divide-y divide-[var(--border)]">
+          {/* Dockable / Resizable Inspector Panel */}
+          <DockablePanel id="model-inspector" title="Model Inspector">
+          <aside className="w-full h-full overflow-auto bg-[var(--bg-panel)] p-3 flex flex-col gap-4 divide-y divide-[var(--border)]">
             <div className="flex flex-col gap-2">
               <span className="inspector-heading">Parent Model</span>
               <div className="flex items-center gap-1">
@@ -638,6 +641,7 @@ export const Model3DEditor: React.FC<{ path: string }> = ({ path }) => {
               </div>
             </div>
           </aside>
+          </DockablePanel>
         </div>
       )}
       {showCloneModal && (

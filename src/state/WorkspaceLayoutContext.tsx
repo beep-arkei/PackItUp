@@ -56,6 +56,9 @@ const DEFAULT_TITLES: Record<DockPanelId, string> = {
   preview3d: '3D Preview',
   'fx-rack': 'FX Rack',
   'noise-cleanup': 'Noise Cleanup',
+  'item-preview3d': 'Resolved 3D Preview',
+  'model-inspector': 'Model Inspector',
+  'related-files': 'Related Files',
 };
 
 const WorkspaceLayoutContext = createContext<WorkspaceLayoutContextValue | null>(null);

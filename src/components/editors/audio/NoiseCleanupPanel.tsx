@@ -31,7 +31,7 @@ export const NoiseCleanupPanel: React.FC<NoiseCleanupPanelProps> = ({
   onReset,
 }) => {
   return (
-    <aside className="w-[272px] shrink-0 h-full overflow-auto bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-3 divide-y divide-[var(--border)]">
+    <aside className="w-full h-full overflow-auto bg-[var(--bg-panel)] p-3 flex flex-col gap-3 divide-y divide-[var(--border)]">
       <div className="flex items-center justify-between">
         <span className="inspector-heading">Noise Cleanup</span>
         <ToolButton size="xs" variant="ghost" onClick={onReset}>

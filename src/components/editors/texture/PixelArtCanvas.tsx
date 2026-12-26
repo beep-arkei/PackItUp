@@ -1876,6 +1876,8 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
         {/* Continuous Canvas Viewport */}
         <div
           ref={viewportRef}
+          data-pixel-canvas="true"
+          tabIndex={-1}
           onWheel={handleWheelZoom}
           onPointerUp={handleCanvasUp}
           onContextMenu={openCanvasContextMenu}

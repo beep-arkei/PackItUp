@@ -5,6 +5,7 @@ import { StatusBar } from './StatusBar';
 import { NavigationPane } from './NavigationPane';
 import { DockablePanel } from './DockablePanel';
 import { DockZoneContainer, FloatingDockLayer } from './DockZoneContainer';
+import { RelatedFilesPanel } from './RelatedFilesPanel';
 import { useWorkspaceLayout } from '../../state/WorkspaceLayoutContext';
 import { EmptyState } from '../ui/EmptyState';
 import { TextureEditor, BatchColorGradingView } from '../editors/texture/TextureEditor';
@@ -216,6 +217,16 @@ export const WorkspaceShell: React.FC = () => {
       <DockablePanel id="explorer" title="Asset Explorer">
         <NavigationPane />
       </DockablePanel>
+
+      {/* Register Related Files panel (default bottom-right) for real project assets */}
+      {activePath &&
+        activePath !== TITLE_SCREEN_STUDIO_PATH &&
+        activePath !== HUD_GUI_STUDIO_PATH &&
+        activePath !== PAINTING_STUDIO_PATH && (
+          <DockablePanel id="related-files" title="Related Files">
+            <RelatedFilesPanel activePath={activePath} />
+          </DockablePanel>
+        )}
 
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
         {showLeftDock && (

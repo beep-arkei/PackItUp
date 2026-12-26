@@ -221,53 +221,263 @@ function buildFaceQuadGeometry(
   return geo;
 }
 
+export interface ItemPerimeterGeometryData {
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+  indices: Uint32Array;
+  edgeQuadCount: number;
+}
+
 /**
- * Builds an extruded 3D pixel voxel mesh from a real loaded texture canvas (used for `item/generated`).
+ * Pure geometry builder for true native-resolution Minecraft-style item extrusion.
+ * - Front (+Z) and Back (-Z) faces always map 1:1 to the full-resolution texture.
+ * - Perimeter rim quads are emitted only where an opaque pixel (alpha >= 128) borders
+ *   a transparent pixel or texture edge, run-length merged along rows/columns into
+ *   a single indexed BufferGeometry (1 draw call, zero downsampling).
+ */
+export function buildItemPerimeterGeometryData(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+  depth = 1 / 16
+): ItemPerimeterGeometryData {
+  const safeW = Math.max(1, Math.floor(w));
+  const safeH = Math.max(1, Math.floor(h));
+  const maxDim = Math.max(safeW, safeH);
+  const worldW = safeW / maxDim;
+  const worldH = safeH / maxDim;
+  const halfW = worldW / 2;
+  const halfH = worldH / 2;
+  const halfD = depth / 2;
+  const pxW = worldW / safeW;
+  const pxH = worldH / safeH;
+
+  const isOpaque = (x: number, y: number): boolean => {
+    if (x < 0 || y < 0 || x >= safeW || y >= safeH) return false;
+    return rgba[(y * safeW + x) * 4 + 3] >= 128;
+  };
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let edgeQuadCount = 0;
+
+  const pushQuad = (
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
+    p3: [number, number, number],
+    n: [number, number, number],
+    uv0: [number, number],
+    uv1: [number, number],
+    uv2: [number, number],
+    uv3: [number, number]
+  ) => {
+    const base = positions.length / 3;
+    positions.push(...p0, ...p1, ...p2, ...p3);
+    normals.push(...n, ...n, ...n, ...n);
+    uvs.push(...uv0, ...uv1, ...uv2, ...uv3);
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+
+  // Full-resolution Front face (+Z)
+  pushQuad(
+    [-halfW, -halfH, halfD],
+    [halfW, -halfH, halfD],
+    [halfW, halfH, halfD],
+    [-halfW, halfH, halfD],
+    [0, 0, 1],
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1]
+  );
+
+  // Full-resolution Back face (-Z, horizontally mirrored UVs so back matches front)
+  pushQuad(
+    [halfW, -halfH, -halfD],
+    [-halfW, -halfH, -halfD],
+    [-halfW, halfH, -halfD],
+    [halfW, halfH, -halfD],
+    [0, 0, -1],
+    [1, 0],
+    [0, 0],
+    [0, 1],
+    [1, 1]
+  );
+
+  const worldX = (px: number) => -halfW + px * pxW;
+  const worldY = (py: number) => halfH - py * pxH;
+
+  // Horizontal edge runs: Top (+Y) & Bottom (-Y)
+  for (let y = 0; y < safeH; y++) {
+    const vCenter = 1 - (y + 0.5) / safeH;
+
+    // Top exposed runs
+    let x = 0;
+    while (x < safeW) {
+      if (isOpaque(x, y) && !isOpaque(x, y - 1)) {
+        const startX = x;
+        while (x + 1 < safeW && isOpaque(x + 1, y) && !isOpaque(x + 1, y - 1)) x++;
+        const xl = worldX(startX);
+        const xr = worldX(x + 1);
+        const yt = worldY(y);
+        const u0 = startX / safeW;
+        const u1 = (x + 1) / safeW;
+        pushQuad(
+          [xl, yt, halfD],
+          [xr, yt, halfD],
+          [xr, yt, -halfD],
+          [xl, yt, -halfD],
+          [0, 1, 0],
+          [u0, vCenter],
+          [u1, vCenter],
+          [u1, vCenter],
+          [u0, vCenter]
+        );
+        edgeQuadCount++;
+      }
+      x++;
+    }
+
+    // Bottom exposed runs
+    x = 0;
+    while (x < safeW) {
+      if (isOpaque(x, y) && !isOpaque(x, y + 1)) {
+        const startX = x;
+        while (x + 1 < safeW && isOpaque(x + 1, y) && !isOpaque(x + 1, y + 1)) x++;
+        const xl = worldX(startX);
+        const xr = worldX(x + 1);
+        const yb = worldY(y + 1);
+        const u0 = startX / safeW;
+        const u1 = (x + 1) / safeW;
+        pushQuad(
+          [xl, yb, -halfD],
+          [xr, yb, -halfD],
+          [xr, yb, halfD],
+          [xl, yb, halfD],
+          [0, -1, 0],
+          [u0, vCenter],
+          [u1, vCenter],
+          [u1, vCenter],
+          [u0, vCenter]
+        );
+        edgeQuadCount++;
+      }
+      x++;
+    }
+  }
+
+  // Vertical edge runs: Left (-X) & Right (+X)
+  for (let x = 0; x < safeW; x++) {
+    const uCenter = (x + 0.5) / safeW;
+
+    // Left exposed runs
+    let y = 0;
+    while (y < safeH) {
+      if (isOpaque(x, y) && !isOpaque(x - 1, y)) {
+        const startY = y;
+        while (y + 1 < safeH && isOpaque(x, y + 1) && !isOpaque(x - 1, y + 1)) y++;
+        const xl = worldX(x);
+        const yt = worldY(startY);
+        const yb = worldY(y + 1);
+        const vTop = 1 - startY / safeH;
+        const vBot = 1 - (y + 1) / safeH;
+        pushQuad(
+          [xl, yb, -halfD],
+          [xl, yb, halfD],
+          [xl, yt, halfD],
+          [xl, yt, -halfD],
+          [-1, 0, 0],
+          [uCenter, vBot],
+          [uCenter, vBot],
+          [uCenter, vTop],
+          [uCenter, vTop]
+        );
+        edgeQuadCount++;
+      }
+      y++;
+    }
+
+    // Right exposed runs
+    y = 0;
+    while (y < safeH) {
+      if (isOpaque(x, y) && !isOpaque(x + 1, y)) {
+        const startY = y;
+        while (y + 1 < safeH && isOpaque(x, y + 1) && !isOpaque(x + 1, y + 1)) y++;
+        const xr = worldX(x + 1);
+        const yt = worldY(startY);
+        const yb = worldY(y + 1);
+        const vTop = 1 - startY / safeH;
+        const vBot = 1 - (y + 1) / safeH;
+        pushQuad(
+          [xr, yb, halfD],
+          [xr, yb, -halfD],
+          [xr, yt, -halfD],
+          [xr, yt, halfD],
+          [1, 0, 0],
+          [uCenter, vBot],
+          [uCenter, vBot],
+          [uCenter, vTop],
+          [uCenter, vTop]
+        );
+        edgeQuadCount++;
+      }
+      y++;
+    }
+  }
+
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    uvs: new Float32Array(uvs),
+    indices: new Uint32Array(indices),
+    edgeQuadCount,
+  };
+}
+
+/**
+ * Builds a single-draw-call, true native-resolution extruded 3D item mesh
+ * from a real loaded texture canvas (never downsamples 64x/128x/256x/512x textures).
  */
 export function buildExtrudedItemLayer(
   canvas: HTMLCanvasElement,
   zOffset = 0
-): { mesh: THREE.InstancedMesh; geometry: THREE.BufferGeometry; material: THREE.Material } {
-  const iw = Math.min(32, canvas.width);
-  const ih = Math.min(32, canvas.height);
-  const sample = document.createElement('canvas');
-  sample.width = iw;
-  sample.height = ih;
-  const sctx = sample.getContext('2d')!;
-  sctx.imageSmoothingEnabled = false;
-  sctx.drawImage(canvas, 0, 0, iw, ih);
-  const data = sctx.getImageData(0, 0, iw, ih).data;
+): {
+  mesh: THREE.Mesh;
+  texture: THREE.CanvasTexture;
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+} {
+  const srcCanvas = cropSpritesheetFrame0(canvas);
+  const iw = Math.max(1, srcCanvas.width);
+  const ih = Math.max(1, srcCanvas.height);
 
-  const voxSize = 1.0 / Math.max(iw, ih);
-  const boxGeo = new THREE.BoxGeometry(voxSize, voxSize, voxSize);
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  // Read native full-resolution pixels without resizing
+  const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  const imgData = ctx ? ctx.getImageData(0, 0, iw, ih).data : new Uint8ClampedArray(iw * ih * 4);
 
-  let count = 0;
-  for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 20) count++;
+  const built = buildItemPerimeterGeometryData(imgData, iw, ih, 1 / 16);
 
-  const inst = new THREE.InstancedMesh(boxGeo, mat, Math.max(1, count));
-  const dummy = new THREE.Object3D();
-  const color = new THREE.Color();
-  let idx = 0;
-  for (let y = 0; y < ih; y++) {
-    for (let x = 0; x < iw; x++) {
-      const p = (y * iw + x) * 4;
-      if (data[p + 3] <= 20) continue;
-      dummy.position.set(
-        (x - iw / 2 + 0.5) * voxSize,
-        (ih / 2 - y - 0.5) * voxSize,
-        zOffset
-      );
-      dummy.updateMatrix();
-      inst.setMatrixAt(idx, dummy.matrix);
-      color.setRGB(data[p] / 255, data[p + 1] / 255, data[p + 2] / 255, THREE.SRGBColorSpace);
-      inst.setColorAt(idx, color);
-      idx++;
-    }
-  }
-  inst.instanceMatrix.needsUpdate = true;
-  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-  return { mesh: inst, geometry: boxGeo, material: mat };
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(built.positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(built.normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(built.uvs, 2));
+  geo.setIndex(new THREE.BufferAttribute(built.indices, 1));
+
+  const tex = makeCanvasTexture(srcCanvas);
+  const mat = new THREE.MeshLambertMaterial({
+    map: tex,
+    alphaTest: 0.5,
+    transparent: false,
+    side: THREE.FrontSide,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.z = zOffset;
+  return { mesh, texture: tex, geometry: geo, material: mat };
 }
 
 /**
@@ -409,7 +619,8 @@ export async function buildThreeModelGroup(
         continue;
       }
 
-      const { mesh, geometry, material } = buildExtrudedItemLayer(canvas, i * 0.015);
+      const { mesh, texture, geometry, material } = buildExtrudedItemLayer(canvas, i * 0.015);
+      extraTextures.push(texture);
       geometries.push(geometry);
       materials.push(material);
       group.add(mesh);

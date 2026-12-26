@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three';
 import { useProject } from '../../state/ProjectContext';
 import { useEditorDirtyGuard } from '../../core/useEditorDirtyGuard';
+import { useResizableSplit } from '../../core/useResizableSplit';
 import type { AssetStatus } from '../../core/types';
 import {
   normalizeModelRef,
@@ -111,6 +112,21 @@ export const BlockstateEditor: React.FC<{ path: string }> = ({ path }) => {
 
   const assetEntry = assets.find((a) => a.path === path);
   const currentStatus: AssetStatus = assetEntry?.status ?? 'vanilla';
+  const previewWidthSplit = useResizableSplit({
+    initial: 380,
+    min: 220,
+    max: 760,
+    axis: 'x',
+    storageKey: 'packitup:split:blockstate-3d-w',
+  });
+  const stateFooterSplit = useResizableSplit({
+    initial: 108,
+    min: 64,
+    max: 300,
+    axis: 'y',
+    invert: true,
+    storageKey: 'packitup:split:blockstate-state-h',
+  });
 
   const readJsonByPath = useCallback(
     async (assetPath: string): Promise<MinecraftModelJson | null> => {
@@ -268,6 +284,7 @@ export const BlockstateEditor: React.FC<{ path: string }> = ({ path }) => {
       if (nw > 0 && nh > 0) {
         camera.aspect = nw / nh;
         camera.updateProjectionMatrix();
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.setSize(nw, nh);
       }
     });
@@ -400,7 +417,10 @@ export const BlockstateEditor: React.FC<{ path: string }> = ({ path }) => {
       ) : (
         <div className="flex-1 min-h-0 flex">
           {/* Assembled 3D Preview */}
-          <div className="w-[38%] min-w-[260px] shrink-0 flex flex-col border-r border-[var(--border)] bg-[#0e0e10]">
+          <div
+            style={{ width: previewWidthSplit.size }}
+            className="shrink-0 flex flex-col border-r border-[var(--border)] bg-[#0e0e10]"
+          >
             <div
               ref={mountRef}
               onPointerDown={(e) => {
@@ -420,7 +440,16 @@ export const BlockstateEditor: React.FC<{ path: string }> = ({ path }) => {
               className="flex-1 min-h-0 cursor-grab active:cursor-grabbing"
             />
             {data.multipart && Object.keys(multipartConditionKeys).length > 0 && (
-              <div className="p-2.5 bg-[var(--bg-panel)] border-t border-[var(--border)] flex flex-col gap-1.5">
+              <>
+                <div
+                  onPointerDown={stateFooterSplit.handlePointerDown}
+                  data-dragging={stateFooterSplit.dragging}
+                  className="dock-splitter-row"
+                />
+                <div
+                  style={{ height: stateFooterSplit.size }}
+                  className="p-2.5 shrink-0 overflow-auto bg-[var(--bg-panel)] border-t border-[var(--border)] flex flex-col gap-1.5"
+                >
                 <span className="inspector-heading">Preview State</span>
                 <div className="flex flex-wrap gap-1">
                   {Object.entries(multipartConditionKeys).map(([k, vals]) => {
@@ -462,9 +491,16 @@ export const BlockstateEditor: React.FC<{ path: string }> = ({ path }) => {
                     );
                   })}
                 </div>
-              </div>
+                </div>
+              </>
             )}
           </div>
+
+          <div
+            onPointerDown={previewWidthSplit.handlePointerDown}
+            data-dragging={previewWidthSplit.dragging}
+            className="dock-splitter-col"
+          />
 
           {/* Rules List */}
           <div className="flex-1 min-w-0 overflow-auto p-3 bg-[var(--bg-canvas)] flex flex-col gap-3">

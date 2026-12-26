@@ -275,6 +275,9 @@ export const HELP_SHORTCUTS: HelpShortcutItem[] = [
   { keys: ['Shift', 'Del'], action: 'Ripple delete selected clip', scope: 'Audio Splicer' },
   { keys: ['Shift', 'Drag'], action: 'Select quiet noise region on waveform', scope: 'Audio Splicer' },
   { keys: ['Ctrl', 'Z'], action: 'Undo audio splice or cleanup commit', scope: 'Audio Splicer' },
+  { keys: ['Ctrl', 'Alt', '='], action: 'Zoom UI scale in (or Ctrl+= outside canvas)', scope: 'Global' },
+  { keys: ['Ctrl', 'Alt', '-'], action: 'Zoom UI scale out (or Ctrl+- outside canvas)', scope: 'Global' },
+  { keys: ['Ctrl', 'Alt', '0'], action: 'Reset UI scale to 100%', scope: 'Global' },
 ];
 
 export interface HelpSearchResults {

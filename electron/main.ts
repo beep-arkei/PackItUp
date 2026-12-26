@@ -670,6 +670,54 @@ function registerIpcHandlers(): void {
     return appUpdater?.setAutoUpdate(Boolean(enabled)) ?? null;
   });
 
+  ipcMain.handle('packitup:read-ui-settings', async () => {
+    const settingsPath = path.join(app.getPath('userData'), 'settings.json');
+    try {
+      if (!existsSync(settingsPath)) return null;
+      const raw = await fs.readFile(settingsPath, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      return {
+        uiScale: typeof parsed.uiScale === 'number' ? parsed.uiScale : undefined,
+        fontSize: typeof parsed.fontSize === 'string' ? parsed.fontSize : undefined,
+      };
+    } catch {
+      return null;
+    }
+  });
+
+  ipcMain.handle(
+    'packitup:write-ui-settings',
+    async (_evt, patch: { uiScale?: number; fontSize?: string }) => {
+      const settingsPath = path.join(app.getPath('userData'), 'settings.json');
+      try {
+        await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+        let existing: Record<string, unknown> = {};
+        if (existsSync(settingsPath)) {
+          try {
+            existing = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Record<string, unknown>;
+          } catch {
+            existing = {};
+          }
+        }
+        const next: Record<string, unknown> = { ...existing };
+        if (typeof patch?.uiScale === 'number' && Number.isFinite(patch.uiScale)) {
+          next.uiScale = Math.max(80, Math.min(150, Math.round(patch.uiScale)));
+        }
+        if (
+          patch?.fontSize === 'compact' ||
+          patch?.fontSize === 'default' ||
+          patch?.fontSize === 'large' ||
+          patch?.fontSize === 'xlarge'
+        ) {
+          next.fontSize = patch.fontSize;
+        }
+        await fs.writeFile(settingsPath, JSON.stringify(next, null, 2), 'utf8');
+      } catch {
+        // ignore persistence error
+      }
+    }
+  );
+
   ipcMain.handle('packitup:confirm-close-response', (_evt, shouldClose: boolean) => {
     if (!shouldClose || !mainWindow || mainWindow.isDestroyed()) return;
     allowWindowClose = true;

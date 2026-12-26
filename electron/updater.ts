@@ -105,7 +105,19 @@ export class PackItUpUpdater {
   private async saveSettings(settings: UpdaterSettings): Promise<void> {
     try {
       await fs.mkdir(path.dirname(this.settingsPath), { recursive: true });
-      await fs.writeFile(this.settingsPath, JSON.stringify(settings, null, 2), 'utf8');
+      let existing: Record<string, unknown> = {};
+      if (existsSync(this.settingsPath)) {
+        try {
+          existing = JSON.parse(readFileSync(this.settingsPath, 'utf8')) as Record<string, unknown>;
+        } catch {
+          existing = {};
+        }
+      }
+      await fs.writeFile(
+        this.settingsPath,
+        JSON.stringify({ ...existing, ...settings }, null, 2),
+        'utf8'
+      );
     } catch {
       // ignore persistence error
     }

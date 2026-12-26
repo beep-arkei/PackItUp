@@ -126,5 +126,9 @@ export interface PackItUpDesktopBridge {
     explicitIndexId?: string
   ) => Promise<NativeSoundIndexResult | null>;
   readAssetObject: (minecraftDir: string, hash: string) => Promise<Uint8Array | null>;
+  setZoomFactor: (factor: number) => void;
+  getZoomFactor: () => number;
+  readUiSettings: () => Promise<{ uiScale?: number; fontSize?: string } | null>;
+  writeUiSettings: (patch: { uiScale?: number; fontSize?: string }) => Promise<void>;
   updater: PackItUpUpdaterBridge;
 }

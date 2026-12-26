@@ -8,7 +8,14 @@ import {
   type MinecraftModelJson,
   type ModelElement,
 } from '../minecraftModelResolver';
-import { detectEntityRig } from '../entityRigs';
+import {
+  ENTITY_RIGS,
+  buildEntityRigGroup,
+  createMinecraftBox,
+  detectEntityRig,
+} from '../entityRigs';
+import { buildItemPerimeterGeometryData } from '../threeModelBuilder';
+import * as THREE from 'three';
 import { classifyAssetPath } from '../assetMeta';
 
 describe('minecraftModelResolver', () => {
@@ -130,6 +137,32 @@ describe('minecraftModelResolver', () => {
 });
 
 describe('entityRigs', () => {
+  it('provides 50+ categorized rigs and every rig builds valid geometry', () => {
+    expect(ENTITY_RIGS.length).toBeGreaterThanOrEqual(50);
+    const dummyTex = new THREE.CanvasTexture({} as HTMLCanvasElement);
+    for (const rig of ENTITY_RIGS) {
+      const built = buildEntityRigGroup(rig.id, dummyTex, rig.texWidth * 2, rig.texHeight * 2);
+      expect(built.geometries.length).toBeGreaterThan(0);
+      expect(built.materials.length).toBeGreaterThan(0);
+      built.geometries.forEach((g) => g.dispose());
+      built.materials.forEach((m) => m.dispose());
+    }
+    dummyTex.dispose();
+  });
+
+  it('creates clamped Mojang Box-UV geometry via createMinecraftBox', () => {
+    const geo = createMinecraftBox(8, 8, 8, 0, 0, 64, 64);
+    const uvs = geo.getAttribute('uv');
+    expect(uvs.count).toBe(24);
+    for (let i = 0; i < uvs.count; i++) {
+      expect(uvs.getX(i)).toBeGreaterThanOrEqual(0);
+      expect(uvs.getX(i)).toBeLessThanOrEqual(1);
+      expect(uvs.getY(i)).toBeGreaterThanOrEqual(0);
+      expect(uvs.getY(i)).toBeLessThanOrEqual(1);
+    }
+    geo.dispose();
+  });
+
   it('auto-detects vanilla entity rigs from path and texture size', () => {
     expect(detectEntityRig('assets/minecraft/textures/entity/cow/cow_temperate.png', 64, 64)).toBe(
       'cow_64'
@@ -139,7 +172,36 @@ describe('entityRigs', () => {
       'creeper'
     );
     expect(detectEntityRig('assets/minecraft/textures/entity/zombie/zombie.png', 64, 64)).toBe(
-      'humanoid_64'
+      'zombie'
+    );
+    expect(detectEntityRig('assets/minecraft/textures/entity/bee/bee.png', 64, 64)).toBe('bee');
+    expect(detectEntityRig('assets/minecraft/textures/entity/warden/warden.png', 128, 128)).toBe(
+      'warden'
+    );
+    expect(detectEntityRig('assets/minecraft/textures/entity/cat/tabby.png', 64, 32)).toBe('cat');
+    expect(detectEntityRig('assets/minecraft/textures/entity/ghast/ghast.png', 64, 32)).toBe(
+      'ghast'
+    );
+    expect(detectEntityRig('assets/minecraft/textures/entity/horse/horse_brown.png', 64, 64)).toBe(
+      'horse'
+    );
+    expect(detectEntityRig('assets/minecraft/textures/entity/chest/normal.png', 64, 64)).toBe(
+      'chest'
+    );
+    expect(detectEntityRig('assets/minecraft/textures/entity/chest/ender.png', 64, 64)).toBe(
+      'ender_chest'
+    );
+    expect(detectEntityRig('assets/minecraft/textures/entity/shulker/shulker_purple.png', 64, 64)).toBe(
+      'shulker'
+    );
+    expect(detectEntityRig('assets/minecraft/textures/entity/axolotl/axolotl_lucy.png', 64, 64)).toBe(
+      'axolotl'
+    );
+    expect(detectEntityRig('assets/minecraft/textures/entity/enderdragon/dragon.png', 256, 256)).toBe(
+      'ender_dragon'
+    );
+    expect(detectEntityRig('assets/minecraft/textures/entity/creaking/creaking.png', 64, 64)).toBe(
+      'creaking'
     );
     expect(detectEntityRig('assets/minecraft/textures/entity/villager/villager.png', 64, 64)).toBe(
       'villager'
@@ -147,6 +209,39 @@ describe('entityRigs', () => {
     expect(detectEntityRig('assets/minecraft/textures/entity/unknown_mod_mob.png', 64, 64)).toBe(
       'generic_box'
     );
+  });
+});
+
+describe('buildItemPerimeterGeometryData (native-res item extruder)', () => {
+  it('merges contiguous opaque perimeter runs at 16x16, 128x128, and 256x256 without downsampling', () => {
+    for (const dim of [16, 128, 256]) {
+      const rgba = new Uint8ClampedArray(dim * dim * 4);
+      // Draw a solid centered square covering [dim/4 .. 3*dim/4 - 1]
+      const start = Math.floor(dim / 4);
+      const end = Math.floor((dim * 3) / 4);
+      for (let y = start; y < end; y++) {
+        for (let x = start; x < end; x++) {
+          const i = (y * dim + x) * 4;
+          rgba[i] = 220;
+          rgba[i + 1] = 180;
+          rgba[i + 2] = 60;
+          rgba[i + 3] = 255;
+        }
+      }
+      const res = buildItemPerimeterGeometryData(rgba, dim, dim, 1 / 16);
+      // Solid rectangle has exactly 4 run-length-merged edge quads (+ 2 front/back quads = 6 total)
+      expect(res.edgeQuadCount).toBe(4);
+      expect(res.indices).toBeInstanceOf(Uint32Array);
+      expect(res.indices.length).toBe(6 * 6);
+      // Verify exact 1/16 world thickness
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (let i = 2; i < res.positions.length; i += 3) {
+        minZ = Math.min(minZ, res.positions[i]);
+        maxZ = Math.max(maxZ, res.positions[i]);
+      }
+      expect(maxZ - minZ).toBeCloseTo(1 / 16, 5);
+    }
   });
 });
 

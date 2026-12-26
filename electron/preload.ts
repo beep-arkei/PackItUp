@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from 'electron';
 import type {
   NativeDeltaSyncOptions,
   NativeExportOptions,
@@ -57,6 +57,14 @@ const bridge: PackItUpDesktopBridge = {
     ipcRenderer.invoke('packitup:resolve-asset-index', minecraftDir, versionName, explicitIndexId),
   readAssetObject: (minecraftDir: string, hash: string) =>
     ipcRenderer.invoke('packitup:read-asset-object', minecraftDir, hash),
+  setZoomFactor: (factor: number) => {
+    const clamped = Math.max(0.8, Math.min(1.5, Number.isFinite(factor) ? factor : 1));
+    webFrame.setZoomFactor(clamped);
+  },
+  getZoomFactor: () => webFrame.getZoomFactor(),
+  readUiSettings: () => ipcRenderer.invoke('packitup:read-ui-settings'),
+  writeUiSettings: (patch: { uiScale?: number; fontSize?: string }) =>
+    ipcRenderer.invoke('packitup:write-ui-settings', patch),
   updater: {
     getStatus: () => ipcRenderer.invoke('packitup:updater-status'),
     checkForUpdates: () => ipcRenderer.invoke('packitup:updater-check'),

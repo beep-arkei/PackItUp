@@ -4,7 +4,10 @@ export type DockPanelId =
   | 'layers'
   | 'preview3d'
   | 'fx-rack'
-  | 'noise-cleanup';
+  | 'noise-cleanup'
+  | 'item-preview3d'
+  | 'model-inspector'
+  | 'related-files';
 
 export type DockZone = 'left' | 'right' | 'bottom' | 'floating';
 
@@ -40,11 +43,11 @@ export interface WorkspaceLayoutState {
 export const LAYOUT_STORAGE_KEY = 'packitup:workspace-layout:v1';
 
 export const MIN_LEFT_WIDTH = 220;
-export const MAX_LEFT_WIDTH = 520;
+export const MAX_LEFT_WIDTH = 720;
 export const MIN_RIGHT_WIDTH = 268; // Guarantees `Opacity` label never truncates
-export const MAX_RIGHT_WIDTH = 560;
+export const MAX_RIGHT_WIDTH = 760;
 export const MIN_BOTTOM_HEIGHT = 180;
-export const MAX_BOTTOM_HEIGHT = 520;
+export const MAX_BOTTOM_HEIGHT = 640;
 
 export const ALL_DOCK_PANEL_IDS: DockPanelId[] = [
   'explorer',
@@ -53,6 +56,9 @@ export const ALL_DOCK_PANEL_IDS: DockPanelId[] = [
   'preview3d',
   'fx-rack',
   'noise-cleanup',
+  'item-preview3d',
+  'model-inspector',
+  'related-files',
 ];
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -120,6 +126,33 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
           floatRect: { x: 440, y: 360, w: 520, h: 240 },
           lastDockedZone: 'bottom',
         },
+        'item-preview3d': {
+          zone: 'right',
+          order: 3,
+          collapsed: false,
+          tabGroup: null,
+          weight: 1.35,
+          floatRect: { x: 640, y: 120, w: 420, h: 360 },
+          lastDockedZone: 'right',
+        },
+        'model-inspector': {
+          zone: 'right',
+          order: 4,
+          collapsed: false,
+          tabGroup: null,
+          weight: 1.4,
+          floatRect: { x: 700, y: 100, w: 320, h: 460 },
+          lastDockedZone: 'right',
+        },
+        'related-files': {
+          zone: 'right',
+          order: 5,
+          collapsed: false,
+          tabGroup: null,
+          weight: 0.9,
+          floatRect: { x: 720, y: 380, w: 310, h: 300 },
+          lastDockedZone: 'right',
+        },
       },
       activeTabByGroup: { 'right-stack': 'color' },
       zOrder: [...ALL_DOCK_PANEL_IDS],
@@ -186,6 +219,33 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
           floatRect: { x: 440, y: 360, w: 520, h: 240 },
           lastDockedZone: 'bottom',
         },
+        'item-preview3d': {
+          zone: 'right',
+          order: 1,
+          collapsed: false,
+          tabGroup: null,
+          weight: 1.5,
+          floatRect: { x: 640, y: 120, w: 440, h: 380 },
+          lastDockedZone: 'right',
+        },
+        'model-inspector': {
+          zone: 'right',
+          order: 2,
+          collapsed: false,
+          tabGroup: null,
+          weight: 1.3,
+          floatRect: { x: 700, y: 100, w: 320, h: 460 },
+          lastDockedZone: 'right',
+        },
+        'related-files': {
+          zone: 'right',
+          order: 3,
+          collapsed: false,
+          tabGroup: null,
+          weight: 0.85,
+          floatRect: { x: 720, y: 380, w: 310, h: 300 },
+          lastDockedZone: 'right',
+        },
       },
       activeTabByGroup: {},
       zOrder: [...ALL_DOCK_PANEL_IDS],
@@ -195,7 +255,7 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
   // Default Studio preset
   return {
     leftWidth: 280,
-    rightWidth: 276,
+    rightWidth: 304,
     bottomHeight: 265,
     panels: {
       explorer: {
@@ -251,6 +311,33 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
         weight: 1,
         floatRect: { x: 420, y: 300, w: 520, h: 240 },
         lastDockedZone: 'bottom',
+      },
+      'item-preview3d': {
+        zone: 'right',
+        order: 0,
+        collapsed: false,
+        tabGroup: null,
+        weight: 1.35,
+        floatRect: { x: 640, y: 120, w: 420, h: 360 },
+        lastDockedZone: 'right',
+      },
+      'model-inspector': {
+        zone: 'right',
+        order: 0,
+        collapsed: false,
+        tabGroup: null,
+        weight: 1.4,
+        floatRect: { x: 700, y: 100, w: 320, h: 460 },
+        lastDockedZone: 'right',
+      },
+      'related-files': {
+        zone: 'right',
+        order: 3,
+        collapsed: false,
+        tabGroup: null,
+        weight: 0.9,
+        floatRect: { x: 720, y: 380, w: 310, h: 300 },
+        lastDockedZone: 'right',
       },
     },
     activeTabByGroup: {},

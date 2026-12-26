@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useResizableSplit } from '../../../core/useResizableSplit';
 import * as THREE from 'three';
 import {
   buildEquipmentRig,
@@ -99,6 +100,14 @@ export const Equipment3DPreview: React.FC<Equipment3DPreviewProps> = ({
   const rotRef = useRef({ x: 0.18, y: 0.52 });
   const zoomRef = useRef(3.3);
   const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const ctrlSplit = useResizableSplit({
+    initial: 268,
+    min: 200,
+    max: 480,
+    axis: 'x',
+    invert: true,
+    storageKey: 'packitup:split:equip-3d',
+  });
   const poseModeRef = useRef(poseMode);
   const showWireframeRef = useRef(showWireframe);
   const hoveredIdRef = useRef<string | null>(null);
@@ -344,6 +353,7 @@ export const Equipment3DPreview: React.FC<Equipment3DPreviewProps> = ({
       if (nw > 0 && nh > 0) {
         camera.aspect = nw / nh;
         camera.updateProjectionMatrix();
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.setSize(nw, nh);
       }
     });
@@ -447,8 +457,16 @@ export const Equipment3DPreview: React.FC<Equipment3DPreviewProps> = ({
         </div>
       </div>
 
+      <div
+        onPointerDown={ctrlSplit.handlePointerDown}
+        data-dragging={ctrlSplit.dragging}
+        className="dock-splitter-col"
+      />
       {/* Right Compact Equipment Controls */}
-      <div className="w-[268px] shrink-0 p-2.5 flex flex-col gap-2 bg-[#18181b] border-l border-[#2e2e33] overflow-auto">
+      <div
+        style={{ width: ctrlSplit.size }}
+        className="shrink-0 p-2.5 flex flex-col gap-2 bg-[#18181b] border-l border-[#2e2e33] overflow-auto"
+      >
         <div className="flex items-center justify-between gap-1">
           <span className="font-mono-tech text-[10px] uppercase text-[#71717a]">Pieces</span>
           <div className="flex items-center gap-1">

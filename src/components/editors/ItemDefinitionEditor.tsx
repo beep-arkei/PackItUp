@@ -37,6 +37,8 @@ import { PixelIcon } from '../ui/PixelIcon';
 import { EmptyState } from '../ui/EmptyState';
 import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
 import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
+import { DockablePanel } from '../workspace/DockablePanel';
+import { useWorkspaceLayout } from '../../state/WorkspaceLayoutContext';
 
 interface ItemDefinitionEditorProps {
   path: string;
@@ -97,6 +99,7 @@ export const ItemDefinitionEditor: React.FC<ItemDefinitionEditorProps> = ({
   const assetEntry = assets.find((a) => a.path === path);
   const currentStatus: AssetStatus = assetEntry?.status ?? 'vanilla';
   const modelListId = `item-def-models-${itemId}`;
+  const { slotVersion } = useWorkspaceLayout();
 
   const availableModelRefs = useMemo(
     () =>
@@ -318,6 +321,7 @@ export const ItemDefinitionEditor: React.FC<ItemDefinitionEditorProps> = ({
       const nh = Math.max(120, container.clientHeight);
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.setSize(nw, nh);
     });
     ro.observe(container);
@@ -338,7 +342,7 @@ export const ItemDefinitionEditor: React.FC<ItemDefinitionEditorProps> = ({
       sharedTexCache.clear();
       renderer.dispose();
     };
-  }, [previewRefs, rawMode, showPreview3D, readAssetData, readJsonByPath]);
+  }, [previewRefs, rawMode, showPreview3D, slotVersion, readAssetData, readJsonByPath]);
 
   const handleUpdateNode = useCallback(
     (targetPath: NodePath, nextNode: ItemModelNode) => {
@@ -899,37 +903,38 @@ export const ItemDefinitionEditor: React.FC<ItemDefinitionEditorProps> = ({
               )}
             </div>
 
-            {/* Docked On-Demand 3D Preview */}
+            {/* Docked Resizable / Movable 3D Preview */}
             {showPreview3D && (
-              <div className="w-[340px] shrink-0 h-full flex flex-col bg-[#0e0e10] border-l border-[var(--border)]">
-                <div className="h-7 px-2.5 flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-panel)] text-[10px] font-mono-tech">
-                  <span className="text-[var(--text-secondary)]">RESOLVED 3D PREVIEW</span>
-                  {unresolvedCount > 0 && (
-                    <span className="text-[var(--warning)]">{unresolvedCount} missing tex</span>
-                  )}
+              <DockablePanel id="item-preview3d" title="Resolved 3D Preview">
+                <div className="flex-1 w-full h-full min-h-[160px] flex flex-col bg-[#0e0e10]">
+                  <div className="h-6 px-2 shrink-0 flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-panel)] text-[10px] font-mono-tech">
+                    <span className="text-[var(--text-muted)] truncate">
+                      {previewRefs.length > 0 ? previewRefs.join(' + ') : 'Empty / none'}
+                    </span>
+                    {unresolvedCount > 0 && (
+                      <span className="text-[var(--warning)] shrink-0 ml-2">{unresolvedCount} missing tex</span>
+                    )}
+                  </div>
+                  <div
+                    ref={mountRef}
+                    onPointerDown={(e) => {
+                      dragRef.current = { x: e.clientX, y: e.clientY };
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!dragRef.current || !orbitRef.current) return;
+                      rotRef.current.y += (e.clientX - dragRef.current.x) * 0.01;
+                      rotRef.current.x += (e.clientY - dragRef.current.y) * 0.01;
+                      dragRef.current = { x: e.clientX, y: e.clientY };
+                      orbitRef.current.rotation.set(rotRef.current.x, rotRef.current.y, 0);
+                    }}
+                    onPointerUp={() => {
+                      dragRef.current = null;
+                    }}
+                    className="flex-1 min-h-0 cursor-grab active:cursor-grabbing"
+                  />
                 </div>
-                <div
-                  ref={mountRef}
-                  onPointerDown={(e) => {
-                    dragRef.current = { x: e.clientX, y: e.clientY };
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  }}
-                  onPointerMove={(e) => {
-                    if (!dragRef.current || !orbitRef.current) return;
-                    rotRef.current.y += (e.clientX - dragRef.current.x) * 0.01;
-                    rotRef.current.x += (e.clientY - dragRef.current.y) * 0.01;
-                    dragRef.current = { x: e.clientX, y: e.clientY };
-                    orbitRef.current.rotation.set(rotRef.current.x, rotRef.current.y, 0);
-                  }}
-                  onPointerUp={() => {
-                    dragRef.current = null;
-                  }}
-                  className="flex-1 min-h-0 cursor-grab active:cursor-grabbing"
-                />
-                <div className="px-2.5 py-1.5 border-t border-[var(--border)] bg-[var(--bg-panel)] text-[10px] font-mono-tech text-[var(--text-muted)] truncate">
-                  {previewRefs.length > 0 ? previewRefs.join(' + ') : 'Empty / none'}
-                </div>
-              </div>
+              </DockablePanel>
             )}
           </>
         )}

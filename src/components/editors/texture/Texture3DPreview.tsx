@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useProject } from '../../../state/ProjectContext';
+import { useResizableSplit } from '../../../core/useResizableSplit';
 import {
   buildEntityRigGroup,
   detectEntityRig,
-  ENTITY_RIGS,
   type EntityRigId,
 } from '../../../core/entityRigs';
 import {
@@ -14,6 +14,7 @@ import {
 import { buildExtrudedItemLayer, buildThreeModelGroup } from '../../../core/threeModelBuilder';
 import { RotaryDial } from '../../ui/RotaryDial';
 import { ToolButton } from '../../ui/ToolButton';
+import { EntityRigPicker } from './EntityRigPicker';
 
 type PreviewMeshMode = 'block' | 'item' | 'entity';
 
@@ -47,14 +48,24 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
         ? 'entity'
         : 'block'
   );
-  const [rigId, setRigId] = useState<EntityRigId>(() =>
-    detectEntityRig(texturePath, liveCanvas?.width ?? 64, liveCanvas?.height ?? 64)
+  const detectedRigId = useMemo(
+    () => detectEntityRig(texturePath, liveCanvas?.width ?? 64, liveCanvas?.height ?? 64),
+    [texturePath, liveCanvas?.width, liveCanvas?.height]
   );
+  const [rigId, setRigId] = useState<EntityRigId>(detectedRigId);
   const [lightAngle, setLightAngle] = useState(45);
   const lightRef = useRef<THREE.DirectionalLight | null>(null);
   const groupRef = useRef<THREE.Group | null>(null);
   const rotRef = useRef({ x: 0.36, y: 0.65 });
   const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const ctrlSplit = useResizableSplit({
+    initial: 204,
+    min: 168,
+    max: 380,
+    axis: 'x',
+    invert: true,
+    storageKey: 'packitup:split:tex-3d-ctrl',
+  });
 
   // Re-detect default mode & entity rig when texture changes
   useEffect(() => {
@@ -188,8 +199,9 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
         disposableMaterials.push(...rig.materials);
         group.add(rig.group);
       } else {
-        const { mesh, geometry, material } = buildExtrudedItemLayer(liveCanvas, 0);
+        const { mesh, texture, geometry, material } = buildExtrudedItemLayer(liveCanvas, 0);
         mesh.scale.setScalar(1.65);
+        disposableTextures.push(texture);
         disposableGeometries.push(geometry);
         disposableMaterials.push(material);
         group.add(mesh);
@@ -213,6 +225,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
       if (nw > 0 && nh > 0) {
         camera.aspect = nw / nh;
         camera.updateProjectionMatrix();
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.setSize(nw, nh);
       }
     });
@@ -258,7 +271,15 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
         }}
         className="flex-1 min-w-0 cursor-grab active:cursor-grabbing bg-[#0e0e10]"
       />
-      <div className="w-[172px] shrink-0 p-2.5 border-l border-[var(--border)] flex flex-col items-center justify-between gap-2 overflow-y-auto">
+      <div
+        onPointerDown={ctrlSplit.handlePointerDown}
+        data-dragging={ctrlSplit.dragging}
+        className="dock-splitter-col"
+      />
+      <div
+        style={{ width: ctrlSplit.size }}
+        className="shrink-0 p-2.5 border-l border-[var(--border)] flex flex-col items-center justify-between gap-2 overflow-y-auto"
+      >
         <div className="flex flex-col gap-1 w-full">
           <span className="inspector-heading">3D Mesh</span>
           {(['block', 'item', 'entity'] as PreviewMeshMode[]).map((m) => (
@@ -273,20 +294,13 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
             </ToolButton>
           ))}
           {mode === 'entity' && (
-            <label className="mt-1 flex flex-col gap-1">
-              <span className="text-[10px] font-mono-tech uppercase text-[var(--text-muted)]">Rig</span>
-              <select
+            <div className="mt-1">
+              <EntityRigPicker
                 value={rigId}
-                onChange={(e) => setRigId(e.target.value as EntityRigId)}
-                className="h-6 px-1 text-[10px] font-mono-tech bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px]"
-              >
-                {ENTITY_RIGS.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                detectedId={detectedRigId}
+                onChange={setRigId}
+              />
+            </div>
           )}
         </div>
         <RotaryDial

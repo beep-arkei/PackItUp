@@ -71,5 +71,8 @@ describe('workspaceLayout reducers & persistence', () => {
     expect(sanitized.rightWidth).toBe(MIN_RIGHT_WIDTH);
     expect(sanitized.bottomHeight).toBe(180);
     expect(sanitized.panels.explorer.zone).toBe('left');
+    expect(sanitized.panels['related-files'].zone).toBe('right');
+    expect(sanitized.panels['item-preview3d'].zone).toBe('right');
+    expect(sanitized.panels['model-inspector'].zone).toBe('right');
   });
 });

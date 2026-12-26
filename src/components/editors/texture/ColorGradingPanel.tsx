@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useResizableSplit } from '../../../core/useResizableSplit';
 import { PrecisionSlider } from '../../ui/PrecisionSlider';
 import { RotaryDial } from '../../ui/RotaryDial';
 import { ToolButton } from '../../ui/ToolButton';
@@ -88,6 +89,14 @@ export const ColorGradingPanel: React.FC<ColorGradingPanelProps> = ({
   onApply,
   onCancel,
 }) => {
+  const sideSplit = useResizableSplit({
+    initial: 260,
+    min: 200,
+    max: 480,
+    axis: 'x',
+    invert: true,
+    storageKey: 'packitup:split:color-grade',
+  });
   const [params, setParams] = useState<GradeParams>(DEFAULT_GRADE);
   const [applying, setApplying] = useState(false);
 
@@ -136,8 +145,16 @@ export const ColorGradingPanel: React.FC<ColorGradingPanelProps> = ({
         </div>
       </div>
 
+      <div
+        onPointerDown={sideSplit.handlePointerDown}
+        data-dragging={sideSplit.dragging}
+        className="dock-splitter-col"
+      />
       {/* Controls Sidebar */}
-      <aside className="w-[260px] shrink-0 h-full overflow-auto bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-4">
+      <aside
+        style={{ width: sideSplit.size }}
+        className="shrink-0 h-full overflow-auto bg-[var(--bg-panel)] border-l border-[var(--border)] p-3 flex flex-col gap-4"
+      >
         <div className="flex items-center justify-between">
           <span className="inspector-heading">Adjustments</span>
           <ToolButton size="xs" variant="ghost" onClick={() => setParams(DEFAULT_GRADE)}>
