@@ -45,6 +45,8 @@ export const TopMenuBar: React.FC = () => {
     resetAssetToVanilla,
     triggerUndo,
     triggerRedo,
+    lastBatchUndo,
+    undoLastBatchEdit,
     jars,
     pushToast,
     activePath,
@@ -97,6 +99,9 @@ export const TopMenuBar: React.FC = () => {
     Edit: [
       { label: 'Undo', shortcut: 'Ctrl+Z', action: triggerUndo },
       { label: 'Redo', shortcut: 'Ctrl+Y', action: triggerRedo },
+      ...(lastBatchUndo
+        ? [{ label: `Undo ${lastBatchUndo.label} (${lastBatchUndo.count})`, action: () => void undoLastBatchEdit() }]
+        : []),
       { divider: true },
       {
         label: `Reset Selected to Vanilla (${selectedPaths.size})`,
@@ -153,6 +158,9 @@ export const TopMenuBar: React.FC = () => {
     Project: [
       { label: 'Edit pack.mcmeta', action: () => setActivePath('pack.mcmeta'), disabled: !activeProject },
       { label: 'Project Settings & Scope...', action: () => setActiveModal('project-settings'), disabled: !activeProject },
+      { divider: true },
+      { label: 'Merge Another Pack...', action: () => setActiveModal('pack-merger'), disabled: !activeProject },
+      { label: 'Upgrade / Port Pack Version...', action: () => setActiveModal('version-upgrader'), disabled: !activeProject },
       { divider: true },
       { label: 'Load Version .jar...', action: () => jarInputRef.current?.click() },
       {

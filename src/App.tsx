@@ -14,6 +14,8 @@ import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { LiveReloadGuideModal } from './components/modals/LiveReloadGuideModal';
 import { HelpCenterModal } from './components/modals/HelpCenterModal';
 import { UnsavedChangesModal } from './components/modals/UnsavedChangesModal';
+import { PackMergerModal } from './components/modals/PackMergerModal';
+import { VersionUpgraderModal } from './components/modals/VersionUpgraderModal';
 import { PixelIcon } from './components/ui/PixelIcon';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { RestartUpdateModal } from './components/ui/UpdateControls';
@@ -43,6 +45,8 @@ const AppContent: React.FC = () => {
       {activeModal === 'shortcuts' && <ShortcutsModal />}
       {activeModal === 'live-reload-guide' && <LiveReloadGuideModal />}
       {activeModal === 'help-center' && <HelpCenterModal />}
+      {activeModal === 'pack-merger' && <PackMergerModal />}
+      {activeModal === 'version-upgrader' && <VersionUpgraderModal />}
       {!isDesktop && activeModal === 'windows-download' && <WindowsDownloadModal />}
       {isDesktop && <RestartUpdateModal />}
       <UnsavedChangesModal />

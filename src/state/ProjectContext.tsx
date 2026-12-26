@@ -63,7 +63,21 @@ export type ModalId =
   | 'windows-download'
   | 'shortcuts'
   | 'live-reload-guide'
-  | 'help-center';
+  | 'help-center'
+  | 'pack-merger'
+  | 'version-upgrader';
+
+export interface BatchEditUpdate {
+  path: string;
+  data: ArrayBuffer | string;
+  mimeType?: string;
+  markStatus?: AssetStatus;
+}
+
+export interface LastBatchUndoInfo {
+  label: string;
+  count: number;
+}
 
 export interface ActiveEditorGuard {
   path: string;
@@ -172,6 +186,13 @@ interface ProjectContextValue {
   readAssetData: (path: string) => Promise<StoredBinary | null>;
   readVanillaAssetData: (path: string) => Promise<StoredBinary | null>;
   saveAssetEdit: (path: string, data: ArrayBuffer | string, options?: { markStatus?: AssetStatus; mimeType?: string }) => Promise<void>;
+  applyBatchEdits: (
+    updates: BatchEditUpdate[],
+    deletions?: string[],
+    label?: string
+  ) => Promise<{ added: number; overwritten: number; deleted: number }>;
+  lastBatchUndo: LastBatchUndoInfo | null;
+  undoLastBatchEdit: () => Promise<void>;
   resetAssetToVanilla: (paths: string[]) => Promise<void>;
   setAssetStatuses: (paths: string[], status: AssetStatus) => Promise<void>;
 
@@ -186,6 +207,7 @@ interface ProjectContextValue {
 
   // Validation & progress
   issues: ValidationIssue[];
+  setMigrationIssues: (issues: ValidationIssue[]) => void;
   progressStats: { total: number; completed: number; wip: number; ignored: number; vanilla: number; percent: number };
   refreshTextValidation: (path: string, raw: string) => void;
 
@@ -235,6 +257,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   activePathRef.current = activePath;
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [batchGradingActive, setBatchGradingActive] = useState(false);
+  const [migrationIssues, setMigrationIssues] = useState<ValidationIssue[]>([]);
+  const [lastBatchUndo, setLastBatchUndo] = useState<LastBatchUndoInfo | null>(null);
+  const lastBatchUndoFnRef = useRef<(() => Promise<void>) | null>(null);
 
   const [navMode, setNavMode] = useState<NavViewMode>('explorer');
   const [activeModal, setActiveModal] = useState<ModalId>(null);
@@ -754,6 +779,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setActivePathRaw(null);
     setSelectedPaths(new Set());
     setBatchGradingActive(false);
+    setMigrationIssues([]);
+    setLastBatchUndo(null);
+    lastBatchUndoFnRef.current = null;
     setHasUnsavedChanges(false);
     setScreen('workspace');
 
@@ -870,6 +898,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActivePathRaw(null);
       setSelectedPaths(new Set());
       setBatchGradingActive(false);
+      setMigrationIssues([]);
+      setLastBatchUndo(null);
+      lastBatchUndoFnRef.current = null;
       setHasUnsavedChanges(false);
       setScreen('launcher');
       void refreshLibrary();
@@ -964,13 +995,14 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const issues = useMemo<ValidationIssue[]>(() => {
     if (!activeProject) return [];
-    return validateAssets(
+    const base = validateAssets(
       assets,
       activeProject.targetResolution,
       textCache,
       activeProject.resolutionOverrides
     );
-  }, [activeProject, assets, textCache]);
+    return migrationIssues.length > 0 ? [...base, ...migrationIssues] : base;
+  }, [activeProject, assets, textCache, migrationIssues]);
 
   const progressStats = useMemo(() => {
     let completed = 0;
@@ -1162,6 +1194,159 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [activeProject, updateActiveProject, pushToast]
   );
 
+  const applyBatchEdits = useCallback(
+    async (
+      updates: BatchEditUpdate[],
+      deletions: string[] = [],
+      label = 'Batch Edit'
+    ): Promise<{ added: number; overwritten: number; deleted: number }> => {
+      if (!activeProject) return { added: 0, overwritten: 0, deleted: 0 };
+      const now = Date.now();
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder();
+
+      const normDeletions = Array.from(new Set(deletions.map((p) => p.replace(/^\/+/, ''))));
+      const touchedPaths = new Set<string>();
+      for (const u of updates) touchedPaths.add(u.path.replace(/^\/+/, ''));
+      for (const d of normDeletions) touchedPaths.add(d);
+
+      // Snapshot previous state for single-step batch undo
+      const prevEditsSnap = new Map<string, StoredBinary | null>();
+      for (const p of touchedPaths) {
+        prevEditsSnap.set(p, editsMap.get(p) ?? null);
+      }
+      const prevStatusesSnap = { ...activeProject.statuses };
+      const prevCustomSnap = [...activeProject.customPaths];
+      const prevProjectMeta = {
+        packFormat: activeProject.packFormat,
+        versionName: activeProject.versionName,
+        minFormat: activeProject.minFormat,
+        maxFormat: activeProject.maxFormat,
+      };
+
+      const toWrite: StoredBinary[] = [];
+      const nextTextEntries = new Map<string, string>();
+      const nextStatuses = { ...activeProject.statuses };
+      const nextCustom = new Set(activeProject.customPaths);
+      let added = 0;
+      let overwritten = 0;
+
+      for (const u of updates) {
+        const cleanPath = u.path.replace(/^\/+/, '');
+        const isExisting = editsMap.has(cleanPath);
+        if (isExisting) overwritten++;
+        else added++;
+
+        const buf = typeof u.data === 'string' ? encoder.encode(u.data).buffer : u.data;
+        const mimeType = u.mimeType ?? mimeFromPath(cleanPath);
+        const dims = cleanPath.toLowerCase().endsWith('.png') ? readPngDimensions(buf) : null;
+        toWrite.push({
+          key: `${activeProject.id}::${cleanPath}`,
+          ownerId: activeProject.id,
+          path: cleanPath,
+          data: buf,
+          mimeType,
+          width: dims?.width,
+          height: dims?.height,
+          updatedAt: now,
+        });
+        if (cleanPath.endsWith('.json') || cleanPath.endsWith('.mcmeta') || cleanPath.endsWith('.txt')) {
+          try {
+            nextTextEntries.set(cleanPath, typeof u.data === 'string' ? u.data : decoder.decode(buf));
+          } catch {
+            // ignore
+          }
+        }
+        nextStatuses[cleanPath] = u.markStatus ?? 'completed';
+        nextCustom.add(cleanPath);
+        pendingDeletesRef.current.delete(cleanPath);
+      }
+
+      if (toWrite.length > 0) await putProjectEditsBatch(toWrite);
+      for (const d of normDeletions) {
+        await dbDeleteProjectEdit(activeProject.id, d);
+        delete nextStatuses[d];
+        nextCustom.delete(d);
+        pendingDeletesRef.current.add(d);
+      }
+
+      setEditsMap((prev) => {
+        const next = new Map(prev);
+        for (const row of toWrite) next.set(row.path, row);
+        for (const d of normDeletions) next.delete(d);
+        return next;
+      });
+      setTextCache((prev) => {
+        const next = new Map(prev);
+        for (const [k, v] of nextTextEntries.entries()) next.set(k, v);
+        for (const d of normDeletions) next.delete(d);
+        return next;
+      });
+
+      await updateActiveProject({ statuses: nextStatuses, customPaths: Array.from(nextCustom) });
+      setHasUnsavedChanges(true);
+
+      const projId = activeProject.id;
+      lastBatchUndoFnRef.current = async () => {
+        const restoreWrites: StoredBinary[] = [];
+        const restoreDeletes: string[] = [];
+        const restoreTexts = new Map<string, string | null>();
+
+        for (const [p, oldBin] of prevEditsSnap.entries()) {
+          if (oldBin) {
+            restoreWrites.push(oldBin);
+            if (p.endsWith('.json') || p.endsWith('.mcmeta') || p.endsWith('.txt')) {
+              try {
+                restoreTexts.set(p, decoder.decode(oldBin.data));
+              } catch {
+                restoreTexts.set(p, null);
+              }
+            }
+          } else {
+            restoreDeletes.push(p);
+            restoreTexts.set(p, null);
+          }
+        }
+
+        if (restoreWrites.length > 0) await putProjectEditsBatch(restoreWrites);
+        for (const p of restoreDeletes) await dbDeleteProjectEdit(projId, p);
+
+        setEditsMap((prev) => {
+          const next = new Map(prev);
+          for (const row of restoreWrites) next.set(row.path, row);
+          for (const p of restoreDeletes) next.delete(p);
+          return next;
+        });
+        setTextCache((prev) => {
+          const next = new Map(prev);
+          for (const [p, txt] of restoreTexts.entries()) {
+            if (txt === null) next.delete(p);
+            else next.set(p, txt);
+          }
+          return next;
+        });
+        await updateActiveProject({
+          statuses: prevStatusesSnap,
+          customPaths: prevCustomSnap,
+          ...prevProjectMeta,
+        });
+        setMigrationIssues([]);
+        setLastBatchUndo(null);
+        lastBatchUndoFnRef.current = null;
+        pushToast(`Undid ${label}.`, 'info');
+      };
+
+      setLastBatchUndo({ label, count: updates.length + normDeletions.length });
+      return { added, overwritten, deleted: normDeletions.length };
+    },
+    [activeProject, editsMap, updateActiveProject, pushToast]
+  );
+
+  const undoLastBatchEdit = useCallback(async () => {
+    if (!lastBatchUndoFnRef.current) return;
+    await lastBatchUndoFnRef.current();
+  }, []);
+
   const toggleSelectPath = useCallback((path: string, additive = false) => {
     setSelectedPaths((prev) => {
       const next = new Set(additive ? prev : []);
@@ -1205,15 +1390,42 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       jarId: string | null
     ) => {
       const jar = jars.find((j) => j.id === jarId);
+      let importedFormat: number | undefined;
+      let importedMinFormat: [number, number] | number | undefined;
+      let importedMaxFormat: [number, number] | number | undefined;
+      let importedDescription = 'Imported resource pack';
+      if (pack.mcmetaRaw) {
+        try {
+          const parsedMeta = JSON.parse(pack.mcmetaRaw) as {
+            pack?: {
+              pack_format?: number;
+              min_format?: [number, number] | number;
+              max_format?: [number, number] | number;
+              description?: unknown;
+            };
+          };
+          if (typeof parsedMeta?.pack?.pack_format === 'number') {
+            importedFormat = parsedMeta.pack.pack_format;
+          }
+          if (parsedMeta?.pack?.min_format !== undefined) importedMinFormat = parsedMeta.pack.min_format;
+          if (parsedMeta?.pack?.max_format !== undefined) importedMaxFormat = parsedMeta.pack.max_format;
+          if (typeof parsedMeta?.pack?.description === 'string') {
+            importedDescription = parsedMeta.pack.description;
+          }
+        } catch {
+          // ignore malformed pack.mcmeta on import
+        }
+      }
+
       const id = `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const config: ProjectConfig = {
         id,
         name: mode === 'existing-copy' ? `${pack.name} (Copy)` : pack.name,
-        description: 'Imported resource pack',
+        description: importedDescription,
         versionName: jar?.versionName ?? '1.21.4',
-        packFormat: jar?.packFormat ?? 46,
-        minFormat: jar?.minFormat,
-        maxFormat: jar?.maxFormat,
+        packFormat: importedFormat ?? jar?.packFormat ?? 46,
+        minFormat: importedMinFormat ?? (importedFormat !== undefined ? undefined : jar?.minFormat),
+        maxFormat: importedMaxFormat ?? (importedFormat !== undefined ? undefined : jar?.maxFormat),
         targetResolution: 16,
         enabledCategories: ['blocks', 'items', 'entities', 'particles', 'gui', 'environment', 'sounds', 'music', 'models', 'lang'],
         baseMode: mode,
@@ -1556,6 +1768,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         readAssetData,
         readVanillaAssetData,
         saveAssetEdit,
+        applyBatchEdits,
+        lastBatchUndo,
+        undoLastBatchEdit,
         resetAssetToVanilla,
         setAssetStatuses,
         openPackItUpFile,
@@ -1566,6 +1781,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         lastPushSummary,
         openExternalPackAsProject,
         issues,
+        setMigrationIssues,
         progressStats,
         refreshTextValidation,
         registerUndoRedo,

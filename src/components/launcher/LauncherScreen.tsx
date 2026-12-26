@@ -212,6 +212,14 @@ export const LauncherScreen: React.FC = () => {
                 <PixelIcon name="upload" size={16} />
                 Open Existing Pack (.zip)
               </ToolButton>
+              <ToolButton
+                size="md"
+                className="w-full justify-start"
+                onClick={() => setActiveModal('pack-merger')}
+              >
+                <PixelIcon name="merge" size={16} />
+                Merge Resource Packs
+              </ToolButton>
             </div>
           </div>
 

@@ -164,6 +164,18 @@ export const DesktopHomeHub: React.FC = () => {
           </div>
         </button>
 
+        <button
+          type="button"
+          onClick={() => setActiveModal('pack-merger')}
+          className="h-12 px-5 flex items-center gap-3 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] rounded-[2px] btn-bevel cursor-pointer"
+        >
+          <PixelIcon name="merge" size={20} className="text-[var(--accent)]" />
+          <div className="text-left">
+            <div className="text-xs font-semibold leading-tight">Merge Resource Packs</div>
+            <div className="font-mono-tech text-[10px] text-[var(--text-muted)]">Stack combiner</div>
+          </div>
+        </button>
+
         {jarLoadProgress && (
           <div className="ml-auto w-[260px] p-2 bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]">
             <div className="flex items-center justify-between text-[10px] font-mono-tech">

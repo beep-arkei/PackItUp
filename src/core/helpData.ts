@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'navigation';
+  id: 'pixel' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'pack-tools' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -122,6 +122,21 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
     keywords: ['painting', 'wall', 'gallery', 'back.png', 'armor', 'equipment', 'helmet', 'chestplate', 'leggings', 'boots', 'elytra', 'shield', 'trim', 'uv', 'wireframe', '1.21.2', 'layer_1', 'layer_2', '3d'],
   },
   {
+    id: 'pack-tools',
+    title: 'Pack Merger & Version Upgrader',
+    shortLabel: 'Merge & Upgrade',
+    summary:
+      'Combine multiple resource packs with a visual conflict resolver and smart JSON deep-merging, or automatically port older resource packs to modern Minecraft versions with pre-flight dry runs.',
+    points: [
+      'Stack 2+ packs (.zip, folder, or .packitup) in Pack Merger — drag to set priority (top = highest) and filter individual category scopes per pack.',
+      'Resolve conflicts visually side-by-side: compare pixelated texture thumbnails, audition .ogg audio files, inspect line diffs, or enable Smart JSON Deep-Merge.',
+      'Merge into your active project as a single undoable batch (Edit → Undo Pack Merge), or export as a brand-new .packitup project.',
+      'Open Project → Upgrade / Port Pack Version... to preview every pack.mcmeta, 1.13 path rename, 1.20.2+ GUI sprite split, 1.21.2+ armor/elytra move, and 1.21.4+ item override conversion before running.',
+      'Keep "Save Backup .packitup Before Upgrading" checked for safety; custom shaders and OptiFine files are never deleted and appear in Issues & Validation View.',
+    ],
+    keywords: ['merge', 'merger', 'combine', 'stack', 'conflict', 'diff', 'deep-merge', 'upgrade', 'upgrader', 'port', 'migrate', 'pack_format', '1.13', '1.20.2', '1.21.2', '1.21.4', 'backup', 'overrides'],
+  },
+  {
     id: 'navigation',
     title: 'Navigation & Progress Tracking',
     shortLabel: 'Navigation',
@@ -189,6 +204,22 @@ export const HELP_FAQS: HelpFaqItem[] = [
     answer:
       'The missing-texture checkerboard means Minecraft hit a broken JSON syntax error, a mismatched model texture path, an invalid .png.mcmeta animation height (height must be an exact multiple of width), or a non-power-of-two/corrupt image. Open the Issues & Validation View (alert icon in the left navigation pane) to spot and jump straight to every flagged asset.',
     keywords: ['purple', 'black', 'checker', 'missing', 'broken', 'texture', 'validation', 'issues', 'mcmeta', 'json', 'fix'],
+    action: 'open-validation',
+    actionLabel: 'Open Issues & Validation View',
+  },
+  {
+    id: 'smart-deep-merge',
+    question: 'How does Smart JSON Deep-Merge work in Pack Merger?',
+    answer:
+      'Instead of discarding one pack’s lang/*.json, sounds.json, or texts/*.txt entirely during a conflict, Smart Deep-Merge combines non-overlapping translation keys, sound events, or splash lines from all competing packs. When the exact same key exists in both packs, the higher-priority (topmost) pack wins.',
+    keywords: ['merge', 'deep-merge', 'json', 'lang', 'sounds.json', 'splashes', 'conflict', 'combine'],
+  },
+  {
+    id: 'upgrade-backup',
+    question: 'Is Version Upgrading safe? Can it break or delete my custom shaders or OptiFine files?',
+    answer:
+      'Version Upgrader always runs a pre-flight dry-run checklist first and saves a backup .packitup archive by default before applying changes. Any file that cannot be safely auto-converted—such as custom core shaders, OptiFine/MCPatcher paths, or non-minecraft namespaces—is kept untouched and flagged as a warning in the Issues & Validation View.',
+    keywords: ['upgrade', 'backup', 'safe', 'shader', 'optifine', 'delete', 'migration', 'port', 'undo'],
     action: 'open-validation',
     actionLabel: 'Open Issues & Validation View',
   },

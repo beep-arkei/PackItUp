@@ -151,6 +151,25 @@ const EditorSchematic: React.FC<{ id: EditorMiniGuide['id'] }> = ({ id }) => {
       </svg>
     );
   }
+  if (id === 'pack-tools') {
+    return (
+      <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
+        <rect x="6" y="8" width="166" height="58" fill="#18181b" stroke="#2e2e33" />
+        <rect x="18" y="18" width="44" height="14" fill="#222226" stroke="#d99b38" />
+        <text x="40" y="28" textAnchor="middle" fill="#f4f4f5" fontSize="6" fontFamily="monospace">PACK #1</text>
+        <rect x="18" y="38" width="44" height="14" fill="#222226" stroke="#539bf5" />
+        <text x="40" y="48" textAnchor="middle" fill="#a1a1aa" fontSize="6" fontFamily="monospace">PACK #2</text>
+        <text x="74" y="38" textAnchor="middle" fill="#d99b38" fontSize="10" fontFamily="monospace">→</text>
+        <rect x="86" y="22" width="74" height="30" fill="#121214" stroke="#3ea66b" />
+        <text x="123" y="35" textAnchor="middle" fill="#3ea66b" fontSize="6" fontFamily="monospace">DEEP-MERGE</text>
+        <text x="123" y="45" textAnchor="middle" fill="#a1a1aa" fontSize="5.5" fontFamily="monospace">DIFF RESOLVER</text>
+        <rect x="184" y="8" width="170" height="58" fill="#18181b" stroke="#2e2e33" />
+        <text x="269" y="26" textAnchor="middle" fill="#a1a1aa" fontSize="6.5" fontFamily="monospace">FMT 3 / 15 / 34 → 46+</text>
+        <text x="269" y="40" textAnchor="middle" fill="#d99b38" fontSize="6.5" fontFamily="monospace">DRY-RUN CHECKLIST</text>
+        <text x="269" y="54" textAnchor="middle" fill="#3ea66b" fontSize="5.8" fontFamily="monospace">BACKUP .PACKITUP FIRST</text>
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
       <rect x="6" y="8" width="170" height="58" fill="#18181b" stroke="#2e2e33" />

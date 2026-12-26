@@ -29,6 +29,7 @@ export const WorkspaceShell: React.FC = () => {
     activePath,
     batchGradingActive,
     assets,
+    jars,
     importJar,
     setActiveModal,
     updateActiveProject,
@@ -36,8 +37,18 @@ export const WorkspaceShell: React.FC = () => {
 
   const [navWidth, setNavWidth] = useState(280);
   const [forcePixelForColormap, setForcePixelForColormap] = useState(false);
+  const [dismissedUpgradeBannerFor, setDismissedUpgradeBannerFor] = useState<string | null>(null);
   const resizingRef = useRef(false);
   const jarInputRef = useRef<HTMLInputElement>(null);
+
+  const linkedJar = activeProject?.jarId ? jars.find((j) => j.id === activeProject.jarId) : undefined;
+  const newestJarFormat = jars.reduce((max, j) => (j.packFormat > max ? j.packFormat : max), 0);
+  const targetCompareFormat = linkedJar?.packFormat ?? (newestJarFormat > 0 ? newestJarFormat : 46);
+  const showOutdatedBanner = Boolean(
+    activeProject &&
+      activeProject.packFormat < targetCompareFormat &&
+      dismissedUpgradeBannerFor !== `${activeProject.id}:${activeProject.packFormat}`
+  );
 
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -169,6 +180,34 @@ export const WorkspaceShell: React.FC = () => {
 
         {/* Center Work Area */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-canvas)]">
+          {showOutdatedBanner && activeProject && (
+            <div className="px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 bg-[#221d14] border-b border-[#d99b38]/50 text-[11px] text-[#f4f4f5]">
+              <span className="truncate">
+                This pack targets older <span className="font-mono-tech text-[#d99b38]">pack_format {activeProject.packFormat}</span>
+                {linkedJar
+                  ? ` (linked JAR ${linkedJar.versionName} uses fmt ${linkedJar.packFormat}).`
+                  : ` (newer target fmt ${targetCompareFormat} available).`}
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal('version-upgrader')}
+                  className="h-5 px-2 bg-[#d99b38] hover:bg-[#e5aa49] text-[#121214] font-semibold text-[10px] rounded-[2px] cursor-pointer"
+                >
+                  Upgrade / Port Version...
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDismissedUpgradeBannerFor(`${activeProject.id}:${activeProject.packFormat}`)
+                  }
+                  className="text-[10px] font-mono-tech text-[#a1a1aa] hover:text-[#f4f4f5] cursor-pointer px-1"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
           {renderCenterEditor()}
         </main>
       </div>
