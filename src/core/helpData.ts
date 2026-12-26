@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'pack-tools' | 'quick-tweaks' | 'release-toolkit' | 'navigation';
+  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'diorama' | 'pack-tools' | 'quick-tweaks' | 'release-toolkit' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -178,6 +178,21 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       '3D Turntable Exporter captures seamless 360° loops (24/36/48 frames, 15–30 FPS, 256px/512px, optional transparency) encoded client-side to animated .gif or .webm.',
     ],
     keywords: ['release', 'export', 'optimize', 'lossless', 'png', 'plte', 'metadata', 'changelog', 'modrinth', 'curseforge', 'bbcode', 'discord', 'showcase', 'collage', 'turntable', 'gif', 'webm', 'pack.png', 'banner'],
+  },
+  {
+    id: 'diorama',
+    title: 'Mini Biome Diorama Preview',
+    shortLabel: 'Biome Diorama',
+    summary:
+      'Interactive 7×7 Three.js scene sandbox pulling live from your edited textures, loaded vanilla .jar, biome colormaps, and LabPBR shader maps.',
+    points: [
+      'Open via View → Biome Diorama for the full sandbox, or switch the docked 3D Preview header to Diorama to watch live Pixel Studio strokes update matching blocks in real time.',
+      'Switch between 3 presets: Overworld Meadow (grass cutaway, ores, oak tree, shelter, chest, torch, animated water, selectable mob), Underground Cave (deepslate, major ores, mineshaft, lantern, lava), and Nether Outpost (netherrack, basalt, blackstone, crimson nylium, glowstone, lava).',
+      'Click any block to highlight it, jump directly to Open in Pixel Studio, or use the Custom Block Swapper to test any block texture in your pack in that slot.',
+      'Control Time of Day (Noon, Sunset, Night, Pitch Black) and Biome Tint (Plains through Cherry Grove, reading real colormap/grass.png and foliage.png when loaded). Toggle Enable PBR Materials to inspect LabPBR specular and emissive glow.',
+      'Click Capture PNG for a crisp snapshot; the render loop pauses automatically whenever the tab is hidden or scrolled out of view.',
+    ],
+    keywords: ['diorama', 'biome', 'sandbox', 'overworld', 'cave', 'mine', 'nether', 'time of day', 'sunset', 'night', 'pitch black', 'colormap', 'grass', 'foliage', 'swap', 'screenshot', 'png', 'pbr'],
   },
   {
     id: 'navigation',

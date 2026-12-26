@@ -23,9 +23,11 @@ import { RotaryDial } from '../../ui/RotaryDial';
 import { ToolButton } from '../../ui/ToolButton';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { EntityRigPicker } from './EntityRigPicker';
+import { BiomeDioramaView } from '../diorama/BiomeDioramaView';
+import { BIOME_DIORAMA_STUDIO_PATH } from '../../../core/biomeDiorama';
 import type { LivePbrMaps } from './PbrMapStudio';
 
-type PreviewMeshMode = 'block' | 'item' | 'entity';
+type PreviewMeshMode = 'block' | 'item' | 'entity' | 'diorama';
 
 interface Texture3DPreviewProps {
   texturePath: string;
@@ -82,7 +84,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
   livePbrMaps = null,
   preferPbrLit = false,
 }) => {
-  const { readAssetData, assets } = useProject();
+  const { readAssetData, assets, setActivePath } = useProject();
   const mountRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<PreviewMeshMode>(() =>
     texturePath.includes('/item/')
@@ -221,6 +223,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
 
   // Build Three.js scene (supports dual synced scenes for Compare Split)
   useEffect(() => {
+    if (mode === 'diorama') return;
     const container = mountRef.current;
     if (!container) return;
 
@@ -509,73 +512,83 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
 
   return (
     <div className="flex-1 h-full min-h-[140px] flex bg-[var(--bg-panel)]">
-      <div
-        className="relative flex-1 min-w-0 bg-[#0e0e10] overflow-hidden"
-        onPointerMove={(e) => {
-          if (splitDragRef.current) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
-            setSplitRatio(Math.max(0.08, Math.min(0.92, ratio)));
-            return;
-          }
-          if (!dragRef.current) return;
-          const dx = e.clientX - dragRef.current.x;
-          const dy = e.clientY - dragRef.current.y;
-          dragRef.current = { x: e.clientX, y: e.clientY, shift: dragRef.current.shift };
-          if (dragRef.current.shift && pbrLit) {
-            setLightAzimuth((a) => (a + dx * 0.8 + 360) % 360);
-            setLightElevation((el) => Math.max(-60, Math.min(85, el - dy * 0.6)));
-          } else {
-            rotRef.current.y += dx * 0.012;
-            rotRef.current.x = Math.max(-1.4, Math.min(1.4, rotRef.current.x + dy * 0.012));
-            pbrGroupRef.current?.rotation.set(rotRef.current.x, rotRef.current.y, 0);
-            diffGroupRef.current?.rotation.set(rotRef.current.x, rotRef.current.y, 0);
-          }
-        }}
-        onPointerUp={() => {
-          dragRef.current = null;
-          splitDragRef.current = false;
-        }}
-        onPointerLeave={() => {
-          dragRef.current = null;
-          splitDragRef.current = false;
-        }}
-      >
-        <div
-          ref={mountRef}
-          onPointerDown={(e) => {
-            dragRef.current = { x: e.clientX, y: e.clientY, shift: e.shiftKey };
-            e.currentTarget.setPointerCapture(e.pointerId);
-          }}
-          className="w-full h-full cursor-grab active:cursor-grabbing"
+      {mode === 'diorama' ? (
+        <BiomeDioramaView
+          compact
+          liveTexturePath={texturePath}
+          liveCanvas={liveCanvas}
+          livePbrMaps={effectivePbrMaps}
+          onOpenFullDiorama={() => setActivePath(BIOME_DIORAMA_STUDIO_PATH)}
         />
+      ) : (
+        <div
+          className="relative flex-1 min-w-0 bg-[#0e0e10] overflow-hidden"
+          onPointerMove={(e) => {
+            if (splitDragRef.current) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
+              setSplitRatio(Math.max(0.08, Math.min(0.92, ratio)));
+              return;
+            }
+            if (!dragRef.current) return;
+            const dx = e.clientX - dragRef.current.x;
+            const dy = e.clientY - dragRef.current.y;
+            dragRef.current = { x: e.clientX, y: e.clientY, shift: dragRef.current.shift };
+            if (dragRef.current.shift && pbrLit) {
+              setLightAzimuth((a) => (a + dx * 0.8 + 360) % 360);
+              setLightElevation((el) => Math.max(-60, Math.min(85, el - dy * 0.6)));
+            } else {
+              rotRef.current.y += dx * 0.012;
+              rotRef.current.x = Math.max(-1.4, Math.min(1.4, rotRef.current.x + dy * 0.012));
+              pbrGroupRef.current?.rotation.set(rotRef.current.x, rotRef.current.y, 0);
+              diffGroupRef.current?.rotation.set(rotRef.current.x, rotRef.current.y, 0);
+            }
+          }}
+          onPointerUp={() => {
+            dragRef.current = null;
+            splitDragRef.current = false;
+          }}
+          onPointerLeave={() => {
+            dragRef.current = null;
+            splitDragRef.current = false;
+          }}
+        >
+          <div
+            ref={mountRef}
+            onPointerDown={(e) => {
+              dragRef.current = { x: e.clientX, y: e.clientY, shift: e.shiftKey };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            className="w-full h-full cursor-grab active:cursor-grabbing"
+          />
 
-        {showSplitOverlay && (
-          <>
-            <div
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                splitDragRef.current = true;
-              }}
-              style={{ left: `${splitRatio * 100}%` }}
-              className="absolute top-0 bottom-0 w-1 -ml-0.5 bg-[var(--accent)] cursor-ew-resize z-10"
-              title="Drag to compare Diffuse vs. LabPBR Lit"
-            />
-            <span className="pointer-events-none absolute top-2 left-2 px-1.5 py-0.5 bg-[#121214]/90 border border-[#2e2e33] font-mono-tech text-[9px] text-[#a1a1aa]">
-              DIFFUSE
-            </span>
-            <span className="pointer-events-none absolute top-2 right-2 px-1.5 py-0.5 bg-[#121214]/90 border border-[var(--accent)]/60 font-mono-tech text-[9px] text-[var(--accent)]">
-              LABPBR LIT
-            </span>
-          </>
-        )}
+          {showSplitOverlay && (
+            <>
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  splitDragRef.current = true;
+                }}
+                style={{ left: `${splitRatio * 100}%` }}
+                className="absolute top-0 bottom-0 w-1 -ml-0.5 bg-[var(--accent)] cursor-ew-resize z-10"
+                title="Drag to compare Diffuse vs. LabPBR Lit"
+              />
+              <span className="pointer-events-none absolute top-2 left-2 px-1.5 py-0.5 bg-[#121214]/90 border border-[#2e2e33] font-mono-tech text-[9px] text-[#a1a1aa]">
+                DIFFUSE
+              </span>
+              <span className="pointer-events-none absolute top-2 right-2 px-1.5 py-0.5 bg-[#121214]/90 border border-[var(--accent)]/60 font-mono-tech text-[9px] text-[var(--accent)]">
+                LABPBR LIT
+              </span>
+            </>
+          )}
 
-        {pbrLit && effectivePbrMaps && !showSplitOverlay && (
-          <div className="pointer-events-none absolute bottom-1.5 left-2 px-1.5 py-0.5 bg-[#121214]/85 border border-[#2e2e33] font-mono-tech text-[9px] text-[#71717a]">
-            Drag: Orbit · Shift+Drag: Move Light
-          </div>
-        )}
-      </div>
+          {pbrLit && effectivePbrMaps && !showSplitOverlay && (
+            <div className="pointer-events-none absolute bottom-1.5 left-2 px-1.5 py-0.5 bg-[#121214]/85 border border-[#2e2e33] font-mono-tech text-[9px] text-[#71717a]">
+              Drag: Orbit · Shift+Drag: Move Light
+            </div>
+          )}
+        </div>
+      )}
 
       <div
         onPointerDown={ctrlSplit.handlePointerDown}
@@ -589,8 +602,8 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
       >
         <div className="flex flex-col gap-1 w-full">
           <span className="inspector-heading">3D Mesh</span>
-          <div className="grid grid-cols-3 gap-1">
-            {(['block', 'item', 'entity'] as PreviewMeshMode[]).map((m) => (
+          <div className="grid grid-cols-2 gap-1">
+            {(['block', 'item', 'entity', 'diorama'] as PreviewMeshMode[]).map((m) => (
               <ToolButton
                 key={m}
                 size="xs"
@@ -611,9 +624,24 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
               />
             </div>
           )}
+          {mode === 'diorama' && (
+            <div className="mt-1.5 p-2 bg-[var(--bg-app)] border border-[var(--border)] flex flex-col gap-1.5">
+              <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                Live edits to this texture sync straight into matching blocks in the 7×7 diorama.
+              </p>
+              <ToolButton
+                size="xs"
+                variant="primary"
+                onClick={() => setActivePath(BIOME_DIORAMA_STUDIO_PATH)}
+                className="justify-center"
+              >
+                Open Full Diorama
+              </ToolButton>
+            </div>
+          )}
         </div>
 
-        {pbrAvailable && (
+        {mode !== 'diorama' && pbrAvailable && (
           <div className="pt-2 border-t border-[var(--border)] flex flex-col gap-2">
             <ToggleSwitch
               checked={pbrLit}
@@ -695,7 +723,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
           </div>
         )}
 
-        {!pbrLit && (
+        {mode !== 'diorama' && !pbrLit && (
           <div className="mt-auto flex justify-center">
             <RotaryDial
               label="Light"
