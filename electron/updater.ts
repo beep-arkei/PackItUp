@@ -6,7 +6,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { UpdaterBuildType, UpdaterStatus } from './types';
-import { extractVersionFromAssetName, isNewerVersion, parseSemver, resolveGitHubRepo } from './semver';
+import {
+  cleanReleaseNotes,
+  extractVersionFromAssetName,
+  isNewerVersion,
+  parseSemver,
+  resolveGitHubRepo,
+} from './semver';
 
 interface UpdaterSettings {
   autoUpdateEnabled: boolean;
@@ -40,15 +46,7 @@ function readPackageJson(): Record<string, unknown> {
 }
 
 function normalizeReleaseNotes(notes: unknown): string | null {
-  if (typeof notes === 'string') return notes.trim() || null;
-  if (Array.isArray(notes)) {
-    const joined = notes
-      .map((n) => (n && typeof n === 'object' && 'note' in n ? String((n as { note: unknown }).note ?? '') : String(n ?? '')))
-      .filter(Boolean)
-      .join('\n\n');
-    return joined.trim() || null;
-  }
-  return null;
+  return cleanReleaseNotes(notes);
 }
 
 export class PackItUpUpdater {

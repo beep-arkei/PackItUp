@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { extractVersionFromAssetName, isNewerVersion, parseSemver, resolveGitHubRepo } from '../../../electron/semver';
+import {
+  cleanReleaseNotes,
+  extractVersionFromAssetName,
+  isNewerVersion,
+  parseSemver,
+  resolveGitHubRepo,
+} from '../../../electron/semver';
 
 describe('electron/semver', () => {
   it('parses valid SemVer tags and rejects non-SemVer tags', () => {
@@ -49,5 +55,35 @@ describe('electron/semver', () => {
     ).toEqual({ owner: 'acme', repo: 'my-app' });
 
     expect(resolveGitHubRepo({})).toBeNull();
+  });
+
+  it('cleans GitHub/electron-updater HTML release notes into readable text/markdown', () => {
+    const githubHtml =
+      '<p>Automatically rebuilt from the latest commit on <code>main</code> (<a class="commit-link" data-hovercard-type="commit" data-hovercard-url="https://github.com/beep-arkei/PackItUp/commit/dee50a6bd95854da3e22eb05377c4288" href="https://github.com/beep-arkei/PackItUp/commit/dee50a6bd95854da3e22eb05377c4288">dee50a6</a>).</p>';
+    expect(cleanReleaseNotes(githubHtml)).toBe(
+      'Automatically rebuilt from the latest commit on `main` (dee50a6).'
+    );
+  });
+
+  it('converts HTML headings, lists, and entities cleanly', () => {
+    const html =
+      '<h3>What&#39;s New</h3><ul><li>Fixed &amp; improved &quot;Updater&quot;</li><li>Escaped &lt;tags&gt; &amp;&nbsp;overflow</li></ul>';
+    expect(cleanReleaseNotes(html)).toBe(
+      '### What\'s New\n\n- Fixed & improved "Updater"\n\n- Escaped <tags> & overflow'
+    );
+  });
+
+  it('handles electron-updater array-of-objects and empty release notes', () => {
+    expect(
+      cleanReleaseNotes([
+        { version: '1.0.9', note: '<p>First note with <code>code</code></p>' },
+        { version: '1.0.8', note: '<ul><li>Older fix</li></ul>' },
+      ])
+    ).toBe('First note with `code`\n\n- Older fix');
+
+    expect(cleanReleaseNotes(null)).toBeNull();
+    expect(cleanReleaseNotes(undefined)).toBeNull();
+    expect(cleanReleaseNotes('   \n  ')).toBeNull();
+    expect(cleanReleaseNotes('<p>  </p>')).toBeNull();
   });
 });

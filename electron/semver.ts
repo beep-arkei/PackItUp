@@ -94,3 +94,87 @@ export function resolveGitHubRepo(
 
   return null;
 }
+
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+};
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#x([0-9a-fA-F]+);/g, (_match, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _match;
+    })
+    .replace(/&#(\d+);/g, (_match, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _match;
+    })
+    .replace(/&([a-zA-Z]+);/g, (match, name: string) => {
+      const key = name.toLowerCase();
+      return Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, key)
+        ? NAMED_HTML_ENTITIES[key]
+        : match;
+    });
+}
+
+function htmlToPlainMarkdown(raw: string): string {
+  let text = raw.replace(/\r\n?/g, '\n');
+
+  // Preserve inline code as backticks
+  text = text.replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, (_m, inner: string) => `\`${inner}\``);
+
+  // Convert headings to markdown-style headings
+  text = text.replace(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, (_m, inner: string) => `\n### ${inner}\n`);
+
+  // Convert anchor tags to their readable text only (strips href/class/data-hovercard-*)
+  text = text.replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, '$1');
+
+  // Convert list items and structural breaks to newlines/bullets
+  text = text.replace(/<li\b[^>]*>/gi, '\n- ');
+  text = text.replace(/<\/li>/gi, '\n');
+  text = text.replace(/<br\s*\/?>/gi, '\n');
+  text = text.replace(/<\/(?:p|div|ul|ol|blockquote|tr)>/gi, '\n');
+
+  // Strip all remaining HTML tags
+  text = text.replace(/<[^>]+>/g, '');
+
+  // Decode HTML entities after stripping tags so literal `<`/`>` stay safe text
+  text = decodeHtmlEntities(text);
+
+  // Normalize per-line whitespace and collapse excessive blank lines
+  const lines = text.split('\n').map((line) => line.replace(/[ \t]+/g, ' ').trim());
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * Safely converts `electron-updater` release notes (string HTML, Markdown, or
+ * `{ version, note }[]` arrays) into clean, readable text/Markdown without using `innerHTML`.
+ */
+export function cleanReleaseNotes(raw: unknown): string | null {
+  let combined = '';
+
+  if (typeof raw === 'string') {
+    combined = raw;
+  } else if (Array.isArray(raw)) {
+    combined = raw
+      .map((entry) => {
+        if (typeof entry === 'string') return entry;
+        if (entry && typeof entry === 'object' && 'note' in entry) {
+          return String((entry as { note?: unknown }).note ?? '');
+        }
+        return '';
+      })
+      .filter((part) => part.trim().length > 0)
+      .join('\n\n');
+  } else {
+    return null;
+  }
+
+  const cleaned = htmlToPlainMarkdown(combined);
+  return cleaned.length > 0 ? cleaned : null;
+}

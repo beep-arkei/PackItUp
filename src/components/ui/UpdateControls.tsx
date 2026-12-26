@@ -1,8 +1,78 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { cleanReleaseNotes } from '../../../electron/semver';
 import { useProject } from '../../state/ProjectContext';
+import { PackItUpLogo } from './PackItUpLogo';
 import { PixelIcon } from './PixelIcon';
 import { ToolButton } from './ToolButton';
 import { ToggleSwitch } from './ToggleSwitch';
+
+const GITHUB_RELEASES_URL = 'https://github.com/beep-arkei/PackItUp/releases';
+
+function renderInlineCode(text: string): React.ReactNode[] {
+  const parts = text.split(/(`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.length >= 2 && part.startsWith('`') && part.endsWith('`')) {
+      return (
+        <code
+          key={idx}
+          className="font-mono-tech text-[10px] px-1 py-0.5 bg-[#18181b] border border-[#2e2e33] text-[var(--text-primary)] rounded-[2px] break-all"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+const ReleaseNotesView: React.FC<{ notes: string | null }> = ({ notes }) => {
+  const cleaned = cleanReleaseNotes(notes);
+  if (!cleaned) {
+    return (
+      <div className="p-2.5 bg-[#0e0e10] border border-[#2e2e33] rounded-[2px] text-[11px] text-[var(--text-muted)]">
+        Release notes are available on GitHub Releases.
+      </div>
+    );
+  }
+
+  const lines = cleaned.split('\n');
+  return (
+    <div className="max-h-48 overflow-y-auto overflow-x-hidden p-2.5 bg-[#0e0e10] border border-[#2e2e33] rounded-[2px] flex flex-col gap-1.5 text-[11px] text-[var(--text-secondary)] leading-relaxed">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return null;
+
+        const headingMatch = trimmed.match(/^#{1,6}\s+(.*)/);
+        if (headingMatch) {
+          return (
+            <div
+              key={idx}
+              className="text-[11px] font-semibold text-[var(--text-primary)] break-words pt-0.5 first:pt-0"
+            >
+              {renderInlineCode(headingMatch[1])}
+            </div>
+          );
+        }
+
+        const bulletMatch = trimmed.match(/^[-*•]\s+(.*)/);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-2 min-w-0">
+              <span className="shrink-0 mt-[6px] w-1 h-1 bg-[var(--accent)]" aria-hidden="true" />
+              <span className="min-w-0 break-words">{renderInlineCode(bulletMatch[1])}</span>
+            </div>
+          );
+        }
+
+        return (
+          <p key={idx} className="min-w-0 break-words">
+            {renderInlineCode(trimmed)}
+          </p>
+        );
+      })}
+    </div>
+  );
+};
 
 function formatSpeed(bytesPerSec: number): string {
   if (bytesPerSec <= 0) return '—';
@@ -91,20 +161,23 @@ export const UpdateTopBarPill: React.FC = () => {
 
       {/* Anchored Update Popover */}
       {popoverOpen && (
-        <div className="absolute right-0 top-full mt-1 w-[340px] bg-[#18181b] border border-[#2e2e33] rounded-[2px] z-[80] flex flex-col">
+        <div className="absolute right-0 top-full mt-1 w-[380px] max-w-[calc(100vw-24px)] bg-[#18181b] border border-[#3f3f46] rounded-[2px] shadow-[0_12px_32px_rgba(0,0,0,0.65)] z-[80] flex flex-col">
           <div className="px-3 py-2.5 bg-[#121214] border-b border-[#2e2e33] flex items-center justify-between gap-2">
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  PackItUp Update
-                </span>
-                <span className="font-mono-tech text-[9px] uppercase px-1.5 py-0.5 bg-[#222226] border border-[#2e2e33] text-[var(--text-secondary)] rounded-[2px]">
-                  {buildType === 'portable' ? 'Portable' : 'Installer'}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <PackItUpLogo size={16} />
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    PackItUp Update
+                  </span>
+                  <span className="font-mono-tech text-[9px] uppercase px-1.5 py-0.5 bg-[#222226] border border-[#2e2e33] text-[var(--text-secondary)] rounded-[2px]">
+                    {buildType === 'portable' ? 'Portable' : 'Installer'}
+                  </span>
+                </div>
+                <span className="font-mono-tech text-[10px] text-[var(--accent)]">
+                  v{currentVersion} → v{latestVersion ?? '?'}
                 </span>
               </div>
-              <span className="font-mono-tech text-[10px] text-[var(--accent)]">
-                v{currentVersion} → v{latestVersion ?? '?'}
-              </span>
             </div>
             <ToolButton size="xs" variant="ghost" onClick={() => setPopoverOpen(false)}>
               <PixelIcon name="close" size={16} />
@@ -112,15 +185,7 @@ export const UpdateTopBarPill: React.FC = () => {
           </div>
 
           <div className="p-3 flex flex-col gap-3">
-            {releaseNotes ? (
-              <div className="max-h-40 overflow-auto p-2.5 bg-[#0e0e10] border border-[#2e2e33] rounded-[2px] text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed font-sans">
-                {releaseNotes}
-              </div>
-            ) : (
-              <div className="p-2.5 bg-[#0e0e10] border border-[#2e2e33] rounded-[2px] text-[11px] text-[var(--text-muted)]">
-                Release notes are available on GitHub Releases.
-              </div>
-            )}
+            <ReleaseNotesView notes={releaseNotes} />
 
             <ToggleSwitch
               checked={autoUpdateEnabled}
@@ -145,30 +210,40 @@ export const UpdateTopBarPill: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-1 border-t border-[#2e2e33]">
-              <ToolButton size="xs" variant="ghost" onClick={() => setPopoverOpen(false)}>
-                Close
-              </ToolButton>
-              {state === 'available' && (
-                <ToolButton
-                  size="xs"
-                  variant="primary"
-                  onClick={() => void downloadUpdate()}
-                >
-                  <PixelIcon name="download" size={16} />
-                  Download Update
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#2e2e33]">
+              <a
+                href={GITHUB_RELEASES_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] underline underline-offset-2 whitespace-nowrap"
+              >
+                GitHub Releases
+              </a>
+              <div className="flex items-center gap-2">
+                <ToolButton size="xs" variant="ghost" onClick={() => setPopoverOpen(false)}>
+                  Close
                 </ToolButton>
-              )}
-              {state === 'downloaded' && (
-                <ToolButton
-                  size="xs"
-                  variant="primary"
-                  onClick={() => void restartToApplyUpdate()}
-                >
-                  <PixelIcon name="refresh" size={16} />
-                  Restart to Update
-                </ToolButton>
-              )}
+                {state === 'available' && (
+                  <ToolButton
+                    size="xs"
+                    variant="primary"
+                    onClick={() => void downloadUpdate()}
+                  >
+                    <PixelIcon name="download" size={16} />
+                    Download Update
+                  </ToolButton>
+                )}
+                {state === 'downloaded' && (
+                  <ToolButton
+                    size="xs"
+                    variant="primary"
+                    onClick={() => void restartToApplyUpdate()}
+                  >
+                    <PixelIcon name="refresh" size={16} />
+                    Restart to Update
+                  </ToolButton>
+                )}
+              </div>
             </div>
           </div>
         </div>

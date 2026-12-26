@@ -97,13 +97,23 @@ jobs:
             Write-Host "No existing latest release assets to prune."
           }
 
+      - name: Generate Release Changelog (main)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw -Path package.json | ConvertFrom-Json
+          $ver = $pkg.version
+          $commits = git log -n 6 --no-merges --pretty=format:"- %s"
+          $body = "### What's New in v$ver`n`n$($commits -join "`n")"
+          Set-Content -Path release-notes.md -Value $body -Encoding UTF8
+
       - name: Attach Executables and Metadata to Latest Release
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: PackItUp Latest (main)
-          body: Automatically rebuilt from the latest commit on `main` (${{ github.sha }}).
+          body_path: release-notes.md
           make_latest: 'true'
           files: |
             release/latest.yml
