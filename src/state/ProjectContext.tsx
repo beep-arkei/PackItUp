@@ -65,7 +65,8 @@ export type ModalId =
   | 'live-reload-guide'
   | 'help-center'
   | 'pack-merger'
-  | 'version-upgrader';
+  | 'version-upgrader'
+  | 'quick-tweaks';
 
 export interface BatchEditUpdate {
   path: string;

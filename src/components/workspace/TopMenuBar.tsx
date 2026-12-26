@@ -161,6 +161,7 @@ export const TopMenuBar: React.FC = () => {
       { divider: true },
       { label: 'Merge Another Pack...', action: () => setActiveModal('pack-merger'), disabled: !activeProject },
       { label: 'Upgrade / Port Pack Version...', action: () => setActiveModal('version-upgrader'), disabled: !activeProject },
+      { label: 'Quick Tweaks...', action: () => setActiveModal('quick-tweaks'), disabled: !activeProject },
       { divider: true },
       { label: 'Load Version .jar...', action: () => jarInputRef.current?.click() },
       {

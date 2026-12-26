@@ -16,6 +16,7 @@ import { HelpCenterModal } from './components/modals/HelpCenterModal';
 import { UnsavedChangesModal } from './components/modals/UnsavedChangesModal';
 import { PackMergerModal } from './components/modals/PackMergerModal';
 import { VersionUpgraderModal } from './components/modals/VersionUpgraderModal';
+import { QuickTweaksModal } from './components/modals/QuickTweaksModal';
 import { PixelIcon } from './components/ui/PixelIcon';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { RestartUpdateModal } from './components/ui/UpdateControls';
@@ -47,6 +48,7 @@ const AppContent: React.FC = () => {
       {activeModal === 'help-center' && <HelpCenterModal />}
       {activeModal === 'pack-merger' && <PackMergerModal />}
       {activeModal === 'version-upgrader' && <VersionUpgraderModal />}
+      {activeModal === 'quick-tweaks' && <QuickTweaksModal />}
       {!isDesktop && activeModal === 'windows-download' && <WindowsDownloadModal />}
       {isDesktop && <RestartUpdateModal />}
       <UnsavedChangesModal />

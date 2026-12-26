@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'pack-tools' | 'navigation';
+  id: 'pixel' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'pack-tools' | 'quick-tweaks' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -135,6 +135,20 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       'Keep "Save Backup .packitup Before Upgrading" checked for safety; custom shaders and OptiFine files are never deleted and appear in Issues & Validation View.',
     ],
     keywords: ['merge', 'merger', 'combine', 'stack', 'conflict', 'diff', 'deep-merge', 'upgrade', 'upgrader', 'port', 'migrate', 'pack_format', '1.13', '1.20.2', '1.21.2', '1.21.4', 'backup', 'overrides'],
+  },
+  {
+    id: 'quick-tweaks',
+    title: 'Quick Tweaks',
+    shortLabel: 'Quick Tweaks',
+    summary:
+      'Vanilla Tweaks–style 1-click procedural generators that transform your real loaded vanilla textures, models, and sounds in memory with live before/after previews.',
+    points: [
+      'PvP & Combat: Lower Fire (frame-safe vertical shifting), Shorter Swords (keeps hilt & tip silhouette), and Smaller/Lower Shield.',
+      'Visual Utility & World: Transparent Pumpkin Blur, Subtle Rain & Snow, Clearer Water Overlay, Clean/Borderless Glass, and Auto-Color Matched Outlined Ores.',
+      'Audio Comfort: Quieter Rain, Nether Portals, Villagers, Ghasts, Pistons/Dispensers, and Thunder — auditioned live and encoded back to valid Ogg Vorbis.',
+      'Already-edited target files are flagged amber and skipped by default unless you enable "Overwrite My Existing Edits". Every run commits as one reversible Undo batch.',
+    ],
+    keywords: ['quick tweaks', 'vanilla tweaks', 'lower fire', 'short sword', 'pumpkin', 'glass', 'borderless', 'ore', 'outline', 'rain', 'snow', 'water', 'shield', 'quieter', 'villager', 'ghast', 'portal', 'piston', 'thunder'],
   },
   {
     id: 'navigation',

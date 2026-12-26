@@ -263,3 +263,49 @@ export async function renderMultiTrackAndEncodeOgg(
 
   return encodeFloatChannelsToOggVorbis(channels, rendered.sampleRate, opts.vbrQuality ?? 5);
 }
+
+/**
+ * Decodes an Ogg/audio file, applies a precise gain adjustment in dB through
+ * `OfflineAudioContext`, optionally downmixes positional 3D SFX to mono, and
+ * re-encodes back to valid Minecraft-compatible Ogg Vorbis.
+ */
+export async function renderAudioGainToOggVorbis(
+  rawOggBuffer: ArrayBuffer,
+  gainDb: number,
+  forceMono: boolean
+): Promise<ArrayBuffer> {
+  const decodeCtx = new AudioContext();
+  let srcBuf: AudioBuffer;
+  try {
+    srcBuf = await decodeCtx.decodeAudioData(rawOggBuffer.slice(0));
+  } finally {
+    await decodeCtx.close().catch(() => {});
+  }
+
+  const gainLinear = Math.pow(10, gainDb / 20);
+  const offline = new OfflineAudioContext(
+    srcBuf.numberOfChannels,
+    Math.max(1, srcBuf.length),
+    srcBuf.sampleRate
+  );
+  const src = offline.createBufferSource();
+  src.buffer = srcBuf;
+  const gain = offline.createGain();
+  gain.gain.value = gainLinear;
+  src.connect(gain);
+  gain.connect(offline.destination);
+  src.start(0);
+
+  const rendered = await offline.startRendering();
+  const rawChannels: Float32Array[] = [];
+  for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+    rawChannels.push(new Float32Array(rendered.getChannelData(ch)));
+  }
+
+  const finalChannels =
+    forceMono && rawChannels.length > 1
+      ? [downmixChannelsToMono(rawChannels)]
+      : rawChannels;
+
+  return encodeFloatChannelsToOggVorbis(finalChannels, rendered.sampleRate, 5);
+}

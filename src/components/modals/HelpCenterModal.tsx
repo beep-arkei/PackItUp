@@ -170,6 +170,24 @@ const EditorSchematic: React.FC<{ id: EditorMiniGuide['id'] }> = ({ id }) => {
       </svg>
     );
   }
+  if (id === 'quick-tweaks') {
+    return (
+      <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
+        <rect x="6" y="8" width="118" height="58" fill="#18181b" stroke="#2e2e33" />
+        <text x="65" y="26" textAnchor="middle" fill="#d99b38" fontSize="7" fontFamily="monospace">PVP &amp; VISUAL</text>
+        <text x="65" y="40" textAnchor="middle" fill="#a1a1aa" fontSize="6" fontFamily="monospace">FIRE · SWORDS · GLASS</text>
+        <text x="65" y="53" textAnchor="middle" fill="#71717a" fontSize="5.8" fontFamily="monospace">ORES · PUMPKIN · SHIELD</text>
+        <rect x="136" y="8" width="106" height="58" fill="#18181b" stroke="#2e2e33" />
+        <text x="189" y="26" textAnchor="middle" fill="#539bf5" fontSize="7" fontFamily="monospace">AUDIO COMFORT</text>
+        <text x="189" y="40" textAnchor="middle" fill="#a1a1aa" fontSize="6" fontFamily="monospace">-dB OGG VORBIS</text>
+        <text x="189" y="53" textAnchor="middle" fill="#71717a" fontSize="5.8" fontFamily="monospace">RAIN · PORTAL · MOBS</text>
+        <rect x="254" y="8" width="100" height="58" fill="#18181b" stroke="#3ea66b" strokeOpacity="0.7" />
+        <text x="304" y="28" textAnchor="middle" fill="#3ea66b" fontSize="6.5" fontFamily="monospace">LIVE PREVIEW</text>
+        <text x="304" y="42" textAnchor="middle" fill="#f4f4f5" fontSize="6" fontFamily="monospace">SKIP EDITED BY DEFAULT</text>
+        <text x="304" y="55" textAnchor="middle" fill="#71717a" fontSize="5.8" fontFamily="monospace">1-STEP UNDO BATCH</text>
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 360 74" className="w-full h-[74px]" aria-hidden="true">
       <rect x="6" y="8" width="170" height="58" fill="#18181b" stroke="#2e2e33" />

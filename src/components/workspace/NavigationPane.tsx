@@ -75,6 +75,7 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
     setBatchGradingActive,
     navMode,
     setNavMode,
+    setActiveModal,
     preferences,
     updatePreferences,
     setTreeTagOrder,
@@ -553,6 +554,15 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
             className="w-6 px-0"
           >
             <PixelIcon name="filter" size={16} />
+          </ToolButton>
+          <ToolButton
+            size="xs"
+            variant="ghost"
+            title="Quick Tweaks — 1-Click Procedural Generators"
+            onClick={() => setActiveModal('quick-tweaks')}
+            className="w-6 px-0 text-[var(--accent)]"
+          >
+            <PixelIcon name="sparkles" size={16} />
           </ToolButton>
         </div>
       </div>
