@@ -93,6 +93,8 @@ export interface AudioClip {
   gainPercent: number;
   /** Play buffer backwards */
   reversed: boolean;
+  /** Mute individual clip without muting entire track */
+  muted?: boolean;
 }
 
 export interface AudioTrack {

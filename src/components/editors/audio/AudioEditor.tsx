@@ -27,6 +27,15 @@ import {
 import { MicRecorderDock, type RecordInsertMode } from './MicRecorderDock';
 import { NoiseCleanupPanel } from './NoiseCleanupPanel';
 import { FxRackPanel } from './FxRackPanel';
+import {
+  AUDIO_FX_PRESETS,
+  applySilenceRangeToSamples,
+  computeMcPitchJitterRate,
+  findSilenceTrimBounds,
+  normalizeChannelsPeakDb,
+  type AudioFxPresetId,
+} from '../../../core/audioEditOps';
+import { ContextMenu, type ContextMenuItem } from '../../ui/ContextMenu';
 import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
 import { RotaryDial } from '../../ui/RotaryDial';
 import { PrecisionSlider } from '../../ui/PrecisionSlider';
@@ -245,6 +254,17 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
   const [redoStack, setRedoStack] = useState<StudioHistorySnapshot[]>([]);
   const [isDirty, setIsDirty] = useState(false);
 
+  // Expanded Studio Edit Mode, Clipboard, Range Selection, Jitter & Context Menu
+  const [editTool, setEditTool] = useState<'move' | 'range'>('move');
+  const [rangeSel, setRangeSel] = useState<{ trackId: string; startSec: number; endSec: number } | null>(null);
+  const rangeDragRef = useRef<{ trackId: string; anchorSec: number } | null>(null);
+  const [clipClipboard, setClipClipboard] = useState<AudioClip | null>(null);
+  const [lastJitterRate, setLastJitterRate] = useState<number | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  const [insertSilenceBar, setInsertSilenceBar] = useState<{ trackId: string; atSec: number; ms: number } | null>(null);
+  const [renamingTrackId, setRenamingTrackId] = useState<string | null>(null);
+  const [renameTrackDraft, setRenameTrackDraft] = useState('');
+
   const audioCtxRef = useRef<AudioContext | null>(null);
   const activeNodesRef = useRef<AudioBufferSourceNode[]>([]);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -425,7 +445,7 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
   }, [undo, redo, registerUndoRedo]);
 
   const startPlaybackFrom = useCallback(
-    (fromSec: number) => {
+    (fromSec: number, jitterRate = 1) => {
       const hasSolo = tracks.some((t) => t.solo);
       const audible = tracks.filter((t) => (hasSolo ? t.solo : !t.muted) && t.clips.length > 0);
       if (audible.length === 0) return;
@@ -457,14 +477,15 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
         panner.connect(fxIn);
 
         for (const clip of track.clips) {
-          const outDur = getClipOutputDuration(clip);
+          if (clip.muted) continue;
+          const outDur = getClipOutputDuration(clip) / jitterRate;
           const clipEnd = clip.startSec + outDur;
           if (clipEnd > contentEnd) contentEnd = clipEnd;
           if (clipEnd <= fromSec) continue;
 
           const src = ctx.createBufferSource();
           src.buffer = clip.reversed ? reverseAudioBuffer(ctx, clip.buffer) : clip.buffer;
-          src.playbackRate.value = Math.max(0.25, Math.min(3.0, clip.speed));
+          src.playbackRate.value = Math.max(0.25, Math.min(3.0, clip.speed * jitterRate));
           src.detune.value = clip.pitchSemitones * 100 + clip.pitchCents;
 
           const cGain = ctx.createGain();
@@ -538,41 +559,65 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   }, [playing, playhead, stopPlayback, startPlaybackFrom]);
 
+  const splitClipAtTime = useCallback(
+    (trackId: string, clipId: string, atSec: number) => {
+      const trk = tracks.find((t) => t.id === trackId);
+      const clip = trk?.clips.find((c) => c.id === clipId);
+      if (!trk || !clip) return;
+      const outDur = getClipOutputDuration(clip);
+      if (atSec <= clip.startSec + 0.02 || atSec >= clip.startSec + outDur - 0.02) {
+        pushToast('Split position must be inside the clip.', 'info');
+        return;
+      }
+      pushHistory();
+      const relOut = atSec - clip.startSec;
+      const leftTrimDur = relOut * clip.speed;
+      const rightTrimDur = clip.trimDurationSec - leftTrimDur;
+      const left: AudioClip = { ...clip, id: makeClipId(), trimDurationSec: leftTrimDur, fadeOutSec: 0 };
+      const right: AudioClip = {
+        ...clip,
+        id: makeClipId(),
+        startSec: atSec,
+        trimStartSec: clip.trimStartSec + leftTrimDur,
+        trimDurationSec: rightTrimDur,
+        fadeInSec: 0,
+      };
+      setTracks((prev) =>
+        prev.map((t) =>
+          t.id === trackId
+            ? { ...t, clips: t.clips.flatMap((c) => (c.id === clipId ? [left, right] : [c])) }
+            : t
+        )
+      );
+      setSelectedClipId(right.id);
+    },
+    [tracks, pushHistory, pushToast]
+  );
+
   const splitAtPlayhead = useCallback(() => {
     if (!selectedClip) return;
-    const { track, clip } = selectedClip;
-    const outDur = getClipOutputDuration(clip);
-    if (playhead <= clip.startSec + 0.03 || playhead >= clip.startSec + outDur - 0.03) {
-      pushToast('Move the playhead inside the selected clip to split.', 'info');
-      return;
-    }
-    pushHistory();
-    const relOut = playhead - clip.startSec;
-    const leftTrimDur = relOut * clip.speed;
-    const rightTrimDur = clip.trimDurationSec - leftTrimDur;
-    const left: AudioClip = {
-      ...clip,
-      id: makeClipId(),
-      trimDurationSec: leftTrimDur,
-      fadeOutSec: 0,
-    };
-    const right: AudioClip = {
-      ...clip,
-      id: makeClipId(),
-      startSec: playhead,
-      trimStartSec: clip.trimStartSec + leftTrimDur,
-      trimDurationSec: rightTrimDur,
-      fadeInSec: 0,
-    };
-    setTracks((prev) =>
-      prev.map((t) =>
-        t.id === track.id
-          ? { ...t, clips: t.clips.flatMap((c) => (c.id === clip.id ? [left, right] : [c])) }
-          : t
-      )
-    );
-    setSelectedClipId(right.id);
-  }, [selectedClip, playhead, pushHistory, pushToast]);
+    splitClipAtTime(selectedClip.track.id, selectedClip.clip.id, playhead);
+  }, [selectedClip, playhead, splitClipAtTime]);
+
+  const copySelectedClip = useCallback(() => {
+    if (!selectedClip) return;
+    setClipClipboard({ ...selectedClip.clip });
+    pushToast(`Copied "${selectedClip.clip.name}".`, 'info');
+  }, [selectedClip, pushToast]);
+
+  const pasteClipAt = useCallback(
+    (trackId: string, atSec: number) => {
+      if (!clipClipboard) return;
+      pushHistory();
+      const pasted: AudioClip = { ...clipClipboard, id: makeClipId(), startSec: Math.max(0, atSec) };
+      setTracks((prev) =>
+        prev.map((t) => (t.id === trackId ? { ...t, clips: [...t.clips, pasted] } : t))
+      );
+      setSelectedTrackId(trackId);
+      setSelectedClipId(pasted.id);
+    },
+    [clipClipboard, pushHistory]
+  );
 
   const duplicateSelectedClip = useCallback(() => {
     if (!selectedClip) return;
@@ -601,31 +646,420 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
     setSelectedClipId(null);
   }, [selectedClip, pushHistory]);
 
+  const rippleDeleteClip = useCallback(
+    (trackId: string, clipId: string) => {
+      const trk = tracks.find((t) => t.id === trackId);
+      const clip = trk?.clips.find((c) => c.id === clipId);
+      if (!trk || !clip) return;
+      const shift = getClipOutputDuration(clip);
+      const cutoff = clip.startSec;
+      pushHistory();
+      setTracks((prev) =>
+        prev.map((t) => {
+          if (t.id !== trackId) return t;
+          return {
+            ...t,
+            clips: t.clips
+              .filter((c) => c.id !== clipId)
+              .map((c) =>
+                c.startSec > cutoff ? { ...c, startSec: Math.max(0, c.startSec - shift) } : c
+              ),
+          };
+        })
+      );
+      if (selectedClipId === clipId) setSelectedClipId(null);
+    },
+    [tracks, selectedClipId, pushHistory]
+  );
+
+  const cutSelectedClip = useCallback(() => {
+    if (!selectedClip) return;
+    setClipClipboard({ ...selectedClip.clip });
+    deleteSelectedClip();
+  }, [selectedClip, deleteSelectedClip]);
+
+  const autoTrimSilenceClip = useCallback(
+    (trackId: string, clipId: string) => {
+      const trk = tracks.find((t) => t.id === trackId);
+      const clip = trk?.clips.find((c) => c.id === clipId);
+      if (!trk || !clip) return;
+      const buf = clip.buffer;
+      const startOff = Math.floor(clip.trimStartSec * buf.sampleRate);
+      const durSamp = Math.max(1, Math.floor(clip.trimDurationSec * buf.sampleRate));
+      const chs: Float32Array[] = [];
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+        chs.push(buf.getChannelData(ch).subarray(startOff, Math.min(buf.length, startOff + durSamp)));
+      }
+      const bounds = findSilenceTrimBounds(chs, buf.sampleRate, -45, 8);
+      if (bounds.endSample <= bounds.startSample + 64) {
+        pushToast('Clip is entirely below -45 dB silence threshold.', 'info');
+        return;
+      }
+      const newTrimStart = clip.trimStartSec + bounds.startSample / buf.sampleRate;
+      const newTrimDur = (bounds.endSample - bounds.startSample) / buf.sampleRate;
+      pushHistory();
+      setTracks((prev) =>
+        prev.map((t) =>
+          t.id === trackId
+            ? {
+                ...t,
+                clips: t.clips.map((c) =>
+                  c.id === clipId
+                    ? { ...c, trimStartSec: newTrimStart, trimDurationSec: Math.max(0.02, newTrimDur) }
+                    : c
+                ),
+              }
+            : t
+        )
+      );
+      pushToast(`Auto-trimmed silence (${newTrimDur.toFixed(2)}s remaining).`, 'success');
+    },
+    [tracks, pushHistory, pushToast]
+  );
+
+  const normalizeClipById = useCallback(
+    (trackId: string, clipId: string) => {
+      const trk = tracks.find((t) => t.id === trackId);
+      const clip = trk?.clips.find((c) => c.id === clipId);
+      if (!trk || !clip) return;
+      const ctx = getAudioCtx();
+      const buf = clip.buffer;
+      const chs: Float32Array[] = [];
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) chs.push(buf.getChannelData(ch));
+      const norm = normalizeChannelsPeakDb(chs, -1);
+      const nextBuf = ctx.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
+      norm.forEach((data, ch) => nextBuf.copyToChannel(new Float32Array(data), ch));
+      pushHistory();
+      setTracks((prev) =>
+        prev.map((t) =>
+          t.id === trackId
+            ? { ...t, clips: t.clips.map((c) => (c.id === clipId ? { ...c, buffer: nextBuf } : c)) }
+            : t
+        )
+      );
+      pushToast('Normalized clip peak to -1 dB.', 'success');
+    },
+    [tracks, pushHistory, pushToast]
+  );
+
+  const insertSilenceAt = useCallback(
+    (trackId: string, atSec: number, durationMs: number) => {
+      const addSec = Math.max(0.02, durationMs / 1000);
+      const trk = tracks.find((t) => t.id === trackId);
+      if (!trk) return;
+      pushHistory();
+      setTracks((prev) =>
+        prev.map((t) => {
+          if (t.id !== trackId) return t;
+          const nextClips: AudioClip[] = [];
+          for (const c of t.clips) {
+            const cEnd = c.startSec + getClipOutputDuration(c);
+            if (c.startSec >= atSec) {
+              nextClips.push({ ...c, startSec: c.startSec + addSec });
+            } else if (cEnd > atSec + 0.02 && c.startSec < atSec - 0.02) {
+              const leftTrim = (atSec - c.startSec) * c.speed;
+              nextClips.push({ ...c, id: makeClipId(), trimDurationSec: leftTrim, fadeOutSec: 0 });
+              nextClips.push({
+                ...c,
+                id: makeClipId(),
+                startSec: atSec + addSec,
+                trimStartSec: c.trimStartSec + leftTrim,
+                trimDurationSec: c.trimDurationSec - leftTrim,
+                fadeInSec: 0,
+              });
+            } else {
+              nextClips.push(c);
+            }
+          }
+          return { ...t, clips: nextClips };
+        })
+      );
+      setInsertSilenceBar(null);
+      pushToast(`Inserted ${durationMs}ms silence.`, 'info');
+    },
+    [tracks, pushHistory, pushToast]
+  );
+
+  const joinClipsOnTrack = useCallback(
+    async (trackId: string, clipId?: string) => {
+      const trk = tracks.find((t) => t.id === trackId);
+      if (!trk || trk.clips.length < 2) {
+        pushToast('Need at least 2 clips on the track to join.', 'info');
+        return;
+      }
+      const sorted = [...trk.clips].sort((a, b) => a.startSec - b.startSec);
+      let pair = sorted;
+      if (clipId) {
+        const idx = sorted.findIndex((c) => c.id === clipId);
+        if (idx >= 0 && idx < sorted.length - 1) {
+          pair = [sorted[idx], sorted[idx + 1]];
+        }
+      }
+      const minStart = pair[0].startSec;
+      const maxEnd = Math.max(...pair.map((c) => c.startSec + getClipOutputDuration(c)));
+      const sr = pair[0].buffer.sampleRate;
+      const totalFrames = Math.max(1, Math.ceil((maxEnd - minStart) * sr));
+      const offline = new OfflineAudioContext(2, totalFrames, sr);
+
+      for (const c of pair) {
+        const src = offline.createBufferSource();
+        src.buffer = c.reversed ? reverseAudioBuffer(offline, c.buffer) : c.buffer;
+        src.playbackRate.value = c.speed;
+        src.detune.value = c.pitchSemitones * 100 + c.pitchCents;
+        const g = offline.createGain();
+        g.gain.value = c.gainPercent / 100;
+        src.connect(g);
+        g.connect(offline.destination);
+        src.start(Math.max(0, c.startSec - minStart), c.trimStartSec, c.trimDurationSec);
+      }
+
+      const rendered = await offline.startRendering();
+      const mergedIds = new Set(pair.map((c) => c.id));
+      const glued: AudioClip = {
+        id: makeClipId(),
+        name: `${pair[0].name} (Joined)`,
+        buffer: rendered,
+        startSec: minStart,
+        trimStartSec: 0,
+        trimDurationSec: rendered.duration,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        speed: 1,
+        pitchSemitones: 0,
+        pitchCents: 0,
+        linkPitchSpeed: false,
+        gainPercent: 100,
+        reversed: false,
+      };
+      pushHistory();
+      setTracks((prev) =>
+        prev.map((t) =>
+          t.id === trackId
+            ? { ...t, clips: [...t.clips.filter((c) => !mergedIds.has(c.id)), glued] }
+            : t
+        )
+      );
+      setSelectedClipId(glued.id);
+      pushToast(`Joined ${pair.length} clips into "${glued.name}".`, 'success');
+    },
+    [tracks, pushHistory, pushToast]
+  );
+
+  const duplicateTrack = useCallback(
+    (trackId: string) => {
+      const trk = tracks.find((t) => t.id === trackId);
+      if (!trk) return;
+      pushHistory();
+      const copy: AudioTrack = {
+        ...trk,
+        id: makeTrackId(),
+        name: `${trk.name} Copy`,
+        clips: trk.clips.map((c) => ({ ...c, id: makeClipId() })),
+      };
+      setTracks((prev) => [...prev, copy]);
+      setSelectedTrackId(copy.id);
+    },
+    [tracks, pushHistory]
+  );
+
+  const bounceTrackWithFx = useCallback(
+    async (trackId: string) => {
+      const trk = tracks.find((t) => t.id === trackId);
+      if (!trk || trk.clips.length === 0) return;
+      const minStart = Math.min(...trk.clips.map((c) => c.startSec));
+      const maxEnd = Math.max(...trk.clips.map((c) => c.startSec + getClipOutputDuration(c)));
+      const tail = fxRack.some((m) => m.enabled && (m.type === 'reverb' || m.type === 'delay')) ? 1.0 : 0;
+      const sr = trk.clips[0].buffer.sampleRate;
+      const frames = Math.max(1, Math.ceil((maxEnd - minStart + tail) * sr));
+      const offline = new OfflineAudioContext(2, frames, sr);
+      const busIn = offline.createGain();
+      buildFxChain(offline, fxRack.filter((m) => m.type !== 'bitcrusher'), busIn, offline.destination);
+      for (const c of trk.clips) {
+        if (c.muted) continue;
+        const src = offline.createBufferSource();
+        src.buffer = c.reversed ? reverseAudioBuffer(offline, c.buffer) : c.buffer;
+        src.playbackRate.value = c.speed;
+        src.detune.value = c.pitchSemitones * 100 + c.pitchCents;
+        const g = offline.createGain();
+        g.gain.value = (c.gainPercent / 100) * (trk.volume / 100);
+        src.connect(g);
+        g.connect(busIn);
+        src.start(Math.max(0, c.startSec - minStart), c.trimStartSec, c.trimDurationSec);
+      }
+      const rendered = await offline.startRendering();
+      const bounced: AudioClip = {
+        id: makeClipId(),
+        name: `${trk.name} (Frozen)`,
+        buffer: rendered,
+        startSec: minStart,
+        trimStartSec: 0,
+        trimDurationSec: rendered.duration,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        speed: 1,
+        pitchSemitones: 0,
+        pitchCents: 0,
+        linkPitchSpeed: false,
+        gainPercent: 100,
+        reversed: false,
+      };
+      pushHistory();
+      setTracks((prev) =>
+        prev.map((t) => (t.id === trackId ? { ...t, clips: [bounced] } : t))
+      );
+      setSelectedClipId(bounced.id);
+      pushToast(`Bounced "${trk.name}" with FX.`, 'success');
+    },
+    [tracks, fxRack, pushHistory, pushToast]
+  );
+
+  // Range Selection operations (when Range Tool R is active)
+  const silenceRangeSelection = useCallback(() => {
+    if (!rangeSel) return;
+    const trk = tracks.find((t) => t.id === rangeSel.trackId);
+    if (!trk) return;
+    const ctx = getAudioCtx();
+    pushHistory();
+    setTracks((prev) =>
+      prev.map((t) => {
+        if (t.id !== rangeSel.trackId) return t;
+        return {
+          ...t,
+          clips: t.clips.map((c) => {
+            const cEnd = c.startSec + getClipOutputDuration(c);
+            if (rangeSel.endSec <= c.startSec || rangeSel.startSec >= cEnd) return c;
+            const buf = c.buffer;
+            const sSamp = Math.floor((c.trimStartSec + Math.max(0, rangeSel.startSec - c.startSec) * c.speed) * buf.sampleRate);
+            const eSamp = Math.floor((c.trimStartSec + (Math.min(cEnd, rangeSel.endSec) - c.startSec) * c.speed) * buf.sampleRate);
+            const chs: Float32Array[] = [];
+            for (let ch = 0; ch < buf.numberOfChannels; ch++) chs.push(buf.getChannelData(ch));
+            const nextChs = applySilenceRangeToSamples(chs, sSamp, eSamp, 64);
+            const nextBuf = ctx.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
+            nextChs.forEach((d, ch) => nextBuf.copyToChannel(new Float32Array(d), ch));
+            return { ...c, buffer: nextBuf };
+          }),
+        };
+      })
+    );
+    pushToast('Silenced selected range.', 'info');
+  }, [rangeSel, tracks, pushHistory, pushToast]);
+
+  const deleteRangeSelection = useCallback(
+    (ripple: boolean) => {
+      if (!rangeSel) return;
+      const dur = rangeSel.endSec - rangeSel.startSec;
+      if (dur <= 0.01) return;
+      pushHistory();
+      setTracks((prev) =>
+        prev.map((t) => {
+          if (t.id !== rangeSel.trackId) return t;
+          const nextClips: AudioClip[] = [];
+          for (const c of t.clips) {
+            const cEnd = c.startSec + getClipOutputDuration(c);
+            if (cEnd <= rangeSel.startSec) {
+              nextClips.push(c);
+            } else if (c.startSec >= rangeSel.endSec) {
+              nextClips.push(ripple ? { ...c, startSec: Math.max(0, c.startSec - dur) } : c);
+            } else {
+              if (c.startSec < rangeSel.startSec - 0.02) {
+                nextClips.push({
+                  ...c,
+                  id: makeClipId(),
+                  trimDurationSec: (rangeSel.startSec - c.startSec) * c.speed,
+                  fadeOutSec: 0,
+                });
+              }
+              if (cEnd > rangeSel.endSec + 0.02) {
+                const skip = (rangeSel.endSec - c.startSec) * c.speed;
+                nextClips.push({
+                  ...c,
+                  id: makeClipId(),
+                  startSec: ripple ? rangeSel.startSec : rangeSel.endSec,
+                  trimStartSec: c.trimStartSec + skip,
+                  trimDurationSec: c.trimDurationSec - skip,
+                  fadeInSec: 0,
+                });
+              }
+            }
+          }
+          return { ...t, clips: nextClips };
+        })
+      );
+      setRangeSel(null);
+      pushToast(ripple ? 'Ripple-deleted range.' : 'Deleted range.', 'info');
+    },
+    [rangeSel, pushHistory, pushToast]
+  );
+
+  const captureRangeAsNoisePrint = useCallback(() => {
+    if (!rangeSel) return;
+    const trk = tracks.find((t) => t.id === rangeSel.trackId);
+    const clip = trk?.clips.find((c) => {
+      const cEnd = c.startSec + getClipOutputDuration(c);
+      return rangeSel.startSec < cEnd && rangeSel.endSec > c.startSec;
+    });
+    if (!clip) {
+      pushToast('No audio clip overlaps the selected range.', 'warning');
+      return;
+    }
+    const startOff = Math.max(0, clip.trimStartSec + (rangeSel.startSec - clip.startSec) * clip.speed);
+    const endOff = Math.min(clip.buffer.duration, clip.trimStartSec + (rangeSel.endSec - clip.startSec) * clip.speed);
+    const profile = captureNoiseProfile(clip.buffer, startOff, endOff);
+    setNoiseProfile(profile);
+    setShowCleanup(true);
+    setShowFxRack(false);
+    pushToast('Captured noise print from selected range.', 'success');
+  }, [rangeSel, tracks, pushToast]);
+
+  const handleTestMcJitter = useCallback(() => {
+    const rate = computeMcPitchJitterRate();
+    setLastJitterRate(rate);
+    stopPlayback();
+    startPlaybackFrom(0, rate);
+  }, [stopPlayback, startPlaybackFrom]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      const lower = e.key.toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && lower === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
-      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
+      } else if (ctrl && (lower === 'y' || (lower === 'z' && e.shiftKey))) {
         e.preventDefault();
         redo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      } else if (ctrl && lower === 'd') {
         e.preventDefault();
         duplicateSelectedClip();
+      } else if (ctrl && lower === 'c') {
+        e.preventDefault();
+        copySelectedClip();
+      } else if (ctrl && lower === 'x') {
+        e.preventDefault();
+        cutSelectedClip();
+      } else if (ctrl && lower === 'v' && clipClipboard && selectedTrack) {
+        e.preventDefault();
+        pasteClipAt(selectedTrack.id, playhead);
       } else if (e.code === 'Space') {
         e.preventDefault();
         togglePlay();
-      } else if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) {
+      } else if (lower === 's' && !ctrl) {
         e.preventDefault();
         splitAtPlayhead();
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedClipId) {
-          e.preventDefault();
-          deleteSelectedClip();
-        }
+      } else if (lower === 'v' && !ctrl) {
+        setEditTool('move');
+      } else if (lower === 'r' && !ctrl) {
+        setEditTool('range');
+      } else if (lower === 'j' && !ctrl && selectedTrack) {
+        e.preventDefault();
+        void joinClipsOnTrack(selectedTrack.id, selectedClip?.clip.id);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedClip) {
+        e.preventDefault();
+        if (e.shiftKey) rippleDeleteClip(selectedClip.track.id, selectedClip.clip.id);
+        else deleteSelectedClip();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1038,7 +1472,10 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
       )}
 
       {/* Primary Transport & Studio Toolbar */}
-      <div className="h-9 px-2 shrink-0 flex items-center justify-between gap-2 bg-[var(--bg-panel)] border-b border-[var(--border)] overflow-x-auto">
+      <div
+        onContextMenu={(e) => e.preventDefault()}
+        className="h-9 px-2 shrink-0 flex items-center justify-between gap-2 bg-[var(--bg-panel)] border-b border-[var(--border)] overflow-x-auto"
+      >
         <div className="flex items-center gap-1 shrink-0">
           <ToolButton size="xs" variant="ghost" title="Return to Zero" onClick={() => { stopPlayback(); setPlayhead(0); }}>
             <PixelIcon name="arrow-left" size={16} />
@@ -1052,19 +1489,28 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
           <ToolButton size="xs" active={loopEnabled} onClick={() => setLoopEnabled((v) => !v)} title="Loop Region">
             <PixelIcon name="loop" size={16} />
           </ToolButton>
+          <ToolButton
+            size="xs"
+            variant="ghost"
+            onClick={handleTestMcJitter}
+            title="Test with Minecraft's random 0.85x–1.15x pitch jitter"
+          >
+            <PixelIcon name="dice" size={16} />
+            {lastJitterRate !== null ? `${lastJitterRate.toFixed(2)}x` : 'MC Pitch'}
+          </ToolButton>
           <span className="font-mono-tech text-[11px] px-1.5 py-0.5 bg-[#0e0e10] border border-[var(--border)] text-[var(--text-primary)] rounded-[2px] w-[82px] text-center">
             {formatTimecode(playhead)}
           </span>
           <span className="w-px h-4 bg-[var(--border)] mx-0.5" />
-          <ToolButton size="xs" onClick={splitAtPlayhead} title="Split selected clip at playhead (S)" disabled={!selectedClip}>
-            <PixelIcon name="scissors" size={16} />
+          <ToolButton size="xs" active={editTool === 'move'} onClick={() => setEditTool('move')} title="Clip Move Tool (V)">
+            <PixelIcon name="move" size={16} />
+            Move
           </ToolButton>
-          <ToolButton size="xs" variant="ghost" onClick={duplicateSelectedClip} title="Duplicate clip (Ctrl+D)" disabled={!selectedClip}>
-            <PixelIcon name="copy" size={16} />
+          <ToolButton size="xs" active={editTool === 'range'} onClick={() => setEditTool('range')} title="Range Selection Tool (R)">
+            <PixelIcon name="marquee" size={16} />
+            Range
           </ToolButton>
-          <ToolButton size="xs" variant="danger" onClick={deleteSelectedClip} title="Delete clip (Del)" disabled={!selectedClip}>
-            <PixelIcon name="trash" size={16} />
-          </ToolButton>
+          <span className="w-px h-4 bg-[var(--border)] mx-0.5" />
           <ToolButton size="xs" variant="ghost" disabled={undoStack.length === 0} onClick={undo} title="Undo (Ctrl+Z)">
             <PixelIcon name="undo" size={16} />
           </ToolButton>
@@ -1125,6 +1571,120 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
           </ToolButton>
         </div>
       </div>
+
+      {/* Expanded Direct Clip Action Strip (discoverable buttons for every shortcut) */}
+      <div
+        onContextMenu={(e) => e.preventDefault()}
+        className="min-h-7 py-1 px-2 shrink-0 flex flex-wrap items-center gap-1 bg-[#141417] border-b border-[#2e2e33] text-[10px]"
+      >
+        <ToolButton size="xs" variant="ghost" onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at Playhead (S)">
+          <PixelIcon name="scissors" size={16} />
+          Split
+        </ToolButton>
+        <ToolButton size="xs" variant="ghost" onClick={cutSelectedClip} disabled={!selectedClip} title="Cut Clip (Ctrl+X)">
+          Cut
+        </ToolButton>
+        <ToolButton size="xs" variant="ghost" onClick={copySelectedClip} disabled={!selectedClip} title="Copy Clip (Ctrl+C)">
+          <PixelIcon name="copy" size={16} />
+          Copy
+        </ToolButton>
+        <ToolButton
+          size="xs"
+          variant="ghost"
+          onClick={() => selectedTrack && pasteClipAt(selectedTrack.id, playhead)}
+          disabled={!clipClipboard || !selectedTrack}
+          title="Paste Clip at Playhead (Ctrl+V)"
+        >
+          Paste
+        </ToolButton>
+        <ToolButton size="xs" variant="ghost" onClick={duplicateSelectedClip} disabled={!selectedClip} title="Duplicate Clip (Ctrl+D)">
+          Duplicate
+        </ToolButton>
+        <ToolButton size="xs" variant="ghost" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete Clip (Del)">
+          Delete
+        </ToolButton>
+        <ToolButton
+          size="xs"
+          variant="ghost"
+          onClick={() => selectedClip && rippleDeleteClip(selectedClip.track.id, selectedClip.clip.id)}
+          disabled={!selectedClip}
+          title="Ripple Delete (Shift+Del)"
+        >
+          Ripple Del
+        </ToolButton>
+        <span className="w-px h-4 bg-[#2e2e33] mx-0.5" />
+        <ToolButton
+          size="xs"
+          variant="ghost"
+          onClick={() => selectedTrack && void joinClipsOnTrack(selectedTrack.id, selectedClip?.clip.id)}
+          disabled={!selectedTrack || selectedTrack.clips.length < 2}
+          title="Join / Glue adjacent clips on track (J)"
+        >
+          <PixelIcon name="glue" size={16} />
+          Join
+        </ToolButton>
+        <ToolButton
+          size="xs"
+          variant="ghost"
+          onClick={() => selectedClip && autoTrimSilenceClip(selectedClip.track.id, selectedClip.clip.id)}
+          disabled={!selectedClip}
+          title="Auto-trim leading & trailing silence below -45 dB"
+        >
+          <PixelIcon name="silence" size={16} />
+          Auto-Trim
+        </ToolButton>
+        <ToolButton
+          size="xs"
+          variant="ghost"
+          onClick={() => selectedTrack && setInsertSilenceBar({ trackId: selectedTrack.id, atSec: playhead, ms: 250 })}
+          disabled={!selectedTrack}
+          title="Insert silence at playhead"
+        >
+          +Silence
+        </ToolButton>
+        <ToolButton
+          size="xs"
+          variant="ghost"
+          onClick={() => selectedClip && patchClip(selectedClip.clip.id, { reversed: !selectedClip.clip.reversed })}
+          disabled={!selectedClip}
+          title="Reverse selected clip"
+        >
+          Reverse
+        </ToolButton>
+        <ToolButton
+          size="xs"
+          variant="ghost"
+          onClick={() => selectedClip && normalizeClipById(selectedClip.track.id, selectedClip.clip.id)}
+          disabled={!selectedClip}
+          title="Normalize selected clip peak to -1 dB"
+        >
+          Norm -1dB
+        </ToolButton>
+      </div>
+
+      {insertSilenceBar && (
+        <div className="px-3 py-1.5 shrink-0 flex items-center gap-2 bg-[var(--bg-elevated)] border-b border-[var(--accent)]/60 text-[10px] font-mono-tech">
+          <span className="text-[var(--text-primary)]">
+            Insert silence at {insertSilenceBar.atSec.toFixed(2)}s:
+          </span>
+          <input
+            type="number"
+            min={20}
+            max={10000}
+            step={50}
+            value={insertSilenceBar.ms}
+            onChange={(e) =>
+              setInsertSilenceBar((prev) => (prev ? { ...prev, ms: Math.max(20, Number(e.target.value) || 250) } : null))
+            }
+            className="w-16 h-5 px-1 bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]"
+          />
+          <span>ms</span>
+          <ToolButton size="xs" variant="primary" onClick={() => insertSilenceAt(insertSilenceBar.trackId, insertSilenceBar.atSec, insertSilenceBar.ms)}>
+            Apply
+          </ToolButton>
+          <ToolButton size="xs" variant="ghost" onClick={() => setInsertSilenceBar(null)}>Cancel</ToolButton>
+        </div>
+      )}
 
       {/* Sub-Bar: Snap, Zoom, Crossfade, Master Meter */}
       <div className="h-7 px-2.5 shrink-0 flex items-center justify-between gap-3 bg-[#121214] border-b border-[#2e2e33] text-[10px] font-mono-tech">
@@ -1237,7 +1797,10 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
         )}
 
         {/* Arrangement Area */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-auto bg-[#0e0e10]">
+        <div
+          className="flex-1 min-w-0 min-h-0 flex flex-col overflow-auto bg-[#0e0e10]"
+          onContextMenu={(e) => e.preventDefault()}
+        >
           {/* Time Ruler */}
           <div className="flex shrink-0 sticky top-0 z-20 h-7 bg-[#18181b] border-b border-[#2e2e33]" style={{ minWidth: TRACK_HEADER_W + timelineWidthPx }}>
             <div className="shrink-0 px-2 flex items-center border-r border-[#2e2e33] font-mono-tech text-[9px] text-[var(--text-muted)]" style={{ width: TRACK_HEADER_W }}>
@@ -1246,6 +1809,49 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
             <div
               className="relative flex-1 cursor-pointer select-none"
               style={{ width: timelineWidthPx }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const cursorSec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
+                setCtxMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  items: [
+                    { label: `Jump Playhead Here (${cursorSec.toFixed(2)}s)`, icon: 'play', action: () => setPlayhead(cursorSec) },
+                    { divider: true },
+                    {
+                      label: 'Set Loop Start Here',
+                      icon: 'loop',
+                      action: () => {
+                        setLoopStart(cursorSec);
+                        setLoopEnd((end) => Math.max(end, cursorSec + 0.2));
+                        setLoopEnabled(true);
+                      },
+                    },
+                    {
+                      label: 'Set Loop End Here',
+                      icon: 'loop',
+                      action: () => {
+                        setLoopEnd(cursorSec);
+                        setLoopStart((st) => Math.min(st, Math.max(0, cursorSec - 0.2)));
+                        setLoopEnabled(true);
+                      },
+                    },
+                    {
+                      label: 'Clear Loop Region',
+                      disabled: !loopEnabled,
+                      action: () => setLoopEnabled(false),
+                    },
+                    { divider: true },
+                    {
+                      label: 'Zoom to Fit All Clips',
+                      icon: 'zoom-out',
+                      action: () => setPxPerSec(Math.max(40, Math.min(600, Math.round(680 / Math.max(0.5, timelineDuration - 1))))),
+                    },
+                  ],
+                });
+              }}
               onPointerDown={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const sec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
@@ -1294,18 +1900,101 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
                   <div
                     className="shrink-0 p-2 border-r border-[#2e2e33] bg-[#18181b] flex flex-col justify-between gap-1 sticky left-0 z-10"
                     style={{ width: TRACK_HEADER_W }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelectedTrackId(track.id);
+                      setCtxMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        items: [
+                          {
+                            label: 'Rename Track',
+                            icon: 'pencil',
+                            action: () => {
+                              setRenamingTrackId(track.id);
+                              setRenameTrackDraft(track.name);
+                            },
+                          },
+                          {
+                            label: track.muted ? 'Unmute Track' : 'Mute Track',
+                            shortcut: 'M',
+                            checked: track.muted,
+                            action: () =>
+                              setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, muted: !t.muted } : t))),
+                          },
+                          {
+                            label: track.solo ? 'Unsolo Track' : 'Solo Track',
+                            shortcut: 'S',
+                            checked: track.solo,
+                            action: () =>
+                              setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, solo: !t.solo } : t))),
+                          },
+                          { divider: true },
+                          { label: 'Duplicate Track', icon: 'copy', action: () => duplicateTrack(track.id) },
+                          {
+                            label: 'Bounce / Freeze Track with FX',
+                            icon: 'waveform',
+                            disabled: track.clips.length === 0,
+                            action: () => void bounceTrackWithFx(track.id),
+                          },
+                          {
+                            label: 'Clear All Clips on Track',
+                            icon: 'eraser',
+                            disabled: track.clips.length === 0,
+                            action: () => {
+                              pushHistory();
+                              setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, clips: [] } : t)));
+                            },
+                          },
+                          {
+                            label: 'Delete Track',
+                            icon: 'trash',
+                            danger: true,
+                            disabled: tracks.length <= 1,
+                            action: () => deleteTrack(track.id),
+                          },
+                        ],
+                      });
+                    }}
                   >
                     <div className="flex items-center gap-1">
-                      <input
-                        type="text"
-                        value={track.name}
-                        onChange={(e) =>
-                          setTracks((prev) =>
-                            prev.map((t) => (t.id === track.id ? { ...t, name: e.target.value } : t))
-                          )
-                        }
-                        className="flex-1 min-w-0 h-5 px-1 text-[11px] font-medium bg-transparent border border-transparent hover:border-[#2e2e33] focus:border-[var(--accent)] focus:bg-[#0e0e10] rounded-[2px] outline-none"
-                      />
+                      {renamingTrackId === track.id ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={renameTrackDraft}
+                          onChange={(e) => setRenameTrackDraft(e.target.value)}
+                          onBlur={() => {
+                            setTracks((prev) =>
+                              prev.map((t) => (t.id === track.id ? { ...t, name: renameTrackDraft.trim() || t.name } : t))
+                            );
+                            setRenamingTrackId(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              setTracks((prev) =>
+                                prev.map((t) => (t.id === track.id ? { ...t, name: renameTrackDraft.trim() || t.name } : t))
+                              );
+                              setRenamingTrackId(null);
+                            } else if (e.key === 'Escape') {
+                              setRenamingTrackId(null);
+                            }
+                          }}
+                          className="flex-1 min-w-0 h-5 px-1 text-[11px] font-medium bg-[#0e0e10] border border-[var(--accent)] rounded-[2px] outline-none"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={track.name}
+                          onChange={(e) =>
+                            setTracks((prev) =>
+                              prev.map((t) => (t.id === track.id ? { ...t, name: e.target.value } : t))
+                            )
+                          }
+                          className="flex-1 min-w-0 h-5 px-1 text-[11px] font-medium bg-transparent border border-transparent hover:border-[#2e2e33] focus:border-[var(--accent)] focus:bg-[#0e0e10] rounded-[2px] outline-none"
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1388,7 +2077,7 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
 
                   {/* Track Clip Lane */}
                   <div
-                    className="relative flex-1"
+                    className={`relative flex-1 ${editTool === 'range' ? 'cursor-text' : ''}`}
                     style={{
                       width: timelineWidthPx,
                       backgroundImage:
@@ -1397,11 +2086,96 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
                           : undefined,
                       backgroundSize: snapGrid > 0 ? `${snapGrid * pxPerSec * 2}px 100%` : undefined,
                     }}
+                    onPointerDown={(e) => {
+                      if (editTool !== 'range' || e.button !== 0) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const sec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
+                      rangeDragRef.current = { trackId: track.id, anchorSec: sec };
+                      setRangeSel({ trackId: track.id, startSec: sec, endSec: sec });
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      const d = rangeDragRef.current;
+                      if (!d || d.trackId !== track.id) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const sec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
+                      setRangeSel({
+                        trackId: track.id,
+                        startSec: Math.min(d.anchorSec, sec),
+                        endSec: Math.max(d.anchorSec, sec),
+                      });
+                    }}
+                    onPointerUp={() => {
+                      rangeDragRef.current = null;
+                    }}
                     onClick={(e) => {
+                      if (editTool === 'range') return;
                       const rect = e.currentTarget.getBoundingClientRect();
                       setPlayhead(Math.max(0, (e.clientX - rect.left) / pxPerSec));
                     }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const cursorSec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
+                      setSelectedTrackId(track.id);
+                      if (rangeSel && rangeSel.trackId === track.id && rangeSel.endSec > rangeSel.startSec + 0.01) {
+                        setCtxMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          items: [
+                            { label: 'Silence Selection', icon: 'silence', action: silenceRangeSelection },
+                            { label: 'Delete Selection', icon: 'trash', action: () => deleteRangeSelection(false) },
+                            { label: 'Ripple Delete Selection', icon: 'trash', action: () => deleteRangeSelection(true) },
+                            { divider: true },
+                            {
+                              label: 'Loop Selection',
+                              icon: 'loop',
+                              action: () => {
+                                setLoopStart(rangeSel.startSec);
+                                setLoopEnd(rangeSel.endSec);
+                                setLoopEnabled(true);
+                              },
+                            },
+                            { label: 'Capture as Noise Print', icon: 'waveform', action: captureRangeAsNoisePrint },
+                            { divider: true },
+                            { label: 'Clear Range Selection', action: () => setRangeSel(null) },
+                          ],
+                        });
+                        return;
+                      }
+                      setCtxMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        items: [
+                          {
+                            label: 'Paste Clip at Cursor',
+                            icon: 'clipboard',
+                            shortcut: 'Ctrl+V',
+                            disabled: !clipClipboard,
+                            disabledReason: !clipClipboard ? 'Empty' : undefined,
+                            action: () => pasteClipAt(track.id, cursorSec),
+                          },
+                          { label: 'Import Audio File Here...', icon: 'upload', action: () => importInputRef.current?.click() },
+                          { label: 'Record Mic Here', icon: 'mic', action: () => { setPlayhead(cursorSec); setShowRecorder(true); } },
+                          { label: 'Clone Minecraft SFX Here...', icon: 'copy', action: () => setShowCloneModal(true) },
+                          { label: 'Insert Silence Here...', icon: 'silence', action: () => setInsertSilenceBar({ trackId: track.id, atSec: cursorSec, ms: 250 }) },
+                          { divider: true },
+                          { label: 'Add New Track', icon: 'plus', action: addEmptyTrack },
+                        ],
+                      });
+                    }}
                   >
+                    {/* Range Selection Highlight Overlay */}
+                    {rangeSel && rangeSel.trackId === track.id && rangeSel.endSec > rangeSel.startSec && (
+                      <div
+                        className="pointer-events-none absolute top-0 bottom-0 z-20 bg-[var(--accent)]/20 border-x border-[var(--accent)]"
+                        style={{
+                          left: rangeSel.startSec * pxPerSec,
+                          width: Math.max(2, (rangeSel.endSec - rangeSel.startSec) * pxPerSec),
+                        }}
+                      />
+                    )}
                     {track.clips.map((clip) => {
                       const outDur = getClipOutputDuration(clip);
                       const isSel = clip.id === selectedClipId;
@@ -1409,13 +2183,86 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
                         <div
                           key={clip.id}
                           onPointerDown={(e) => {
-                            if (e.shiftKey) return;
+                            if (editTool === 'range' || e.shiftKey || e.button === 2) return;
                             beginClipDrag(e, 'move', tIdx, clip);
                           }}
                           onPointerMove={onClipPointerMove}
                           onPointerUp={endClipDrag}
                           onPointerCancel={endClipDrag}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const laneRect = e.currentTarget.parentElement?.getBoundingClientRect();
+                            const cursorSec = laneRect ? Math.max(0, (e.clientX - laneRect.left) / pxPerSec) : playhead;
+                            setSelectedTrackId(track.id);
+                            setSelectedClipId(clip.id);
+                            setCtxMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              items: [
+                                {
+                                  label: `Split at Cursor (${cursorSec.toFixed(2)}s)`,
+                                  icon: 'scissors',
+                                  action: () => splitClipAtTime(track.id, clip.id, cursorSec),
+                                },
+                                {
+                                  label: 'Split at Playhead',
+                                  icon: 'scissors',
+                                  shortcut: 'S',
+                                  action: () => splitClipAtTime(track.id, clip.id, playhead),
+                                },
+                                { divider: true },
+                                { label: 'Cut', shortcut: 'Ctrl+X', action: () => { pushHistory(); setClipClipboard({ ...clip }); setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, clips: t.clips.filter((c) => c.id !== clip.id) } : t))); setSelectedClipId(null); } },
+                                { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', action: () => { setClipClipboard({ ...clip }); pushToast(`Copied "${clip.name}".`, 'info'); } },
+                                { label: 'Duplicate', shortcut: 'Ctrl+D', action: () => { pushHistory(); const copy = { ...clip, id: makeClipId(), startSec: clip.startSec + outDur + 0.05 }; setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, clips: [...t.clips, copy] } : t))); setSelectedClipId(copy.id); } },
+                                { label: 'Delete', icon: 'trash', shortcut: 'Del', action: () => { pushHistory(); setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, clips: t.clips.filter((c) => c.id !== clip.id) } : t))); setSelectedClipId(null); } },
+                                { label: 'Ripple Delete', shortcut: 'Shift+Del', danger: true, action: () => rippleDeleteClip(track.id, clip.id) },
+                                { divider: true },
+                                { label: 'Auto-Trim Silence', icon: 'silence', action: () => autoTrimSilenceClip(track.id, clip.id) },
+                                { label: 'Normalize Clip (-1 dB)', action: () => normalizeClipById(track.id, clip.id) },
+                                { label: clip.reversed ? 'Un-Reverse Clip' : 'Reverse Clip', checked: clip.reversed, action: () => patchClip(clip.id, { reversed: !clip.reversed }) },
+                                { label: clip.muted ? 'Unmute Clip' : 'Mute Clip', checked: Boolean(clip.muted), action: () => patchClip(clip.id, { muted: !clip.muted }) },
+                                {
+                                  label: 'Fades',
+                                  submenu: [
+                                    { label: 'Fade In (50ms)', action: () => patchClip(clip.id, { fadeInSec: 0.05 }) },
+                                    { label: 'Fade In (200ms)', action: () => patchClip(clip.id, { fadeInSec: 0.2 }) },
+                                    { label: 'Fade Out (50ms)', action: () => patchClip(clip.id, { fadeOutSec: 0.05 }) },
+                                    { label: 'Fade Out (200ms)', action: () => patchClip(clip.id, { fadeOutSec: 0.2 }) },
+                                    { divider: true },
+                                    { label: 'Clear Fades', action: () => patchClip(clip.id, { fadeInSec: 0, fadeOutSec: 0 }) },
+                                  ],
+                                },
+                                { divider: true },
+                                {
+                                  label: 'Join with Next Clip',
+                                  icon: 'glue',
+                                  shortcut: 'J',
+                                  disabled: track.clips.length < 2,
+                                  action: () => void joinClipsOnTrack(track.id, clip.id),
+                                },
+                                {
+                                  label: 'Send to New Track',
+                                  action: () => {
+                                    pushHistory();
+                                    const newT: AudioTrack = { id: makeTrackId(), name: `${clip.name} Track`, muted: false, solo: false, volume: 100, pan: 0, clips: [clip] };
+                                    setTracks((prev) => [
+                                      ...prev.map((t) => (t.id === track.id ? { ...t, clips: t.clips.filter((c) => c.id !== clip.id) } : t)),
+                                      newT,
+                                    ]);
+                                    setSelectedTrackId(newT.id);
+                                  },
+                                },
+                                {
+                                  label: 'Reset Clip Pitch & Speed',
+                                  action: () => patchClip(clip.id, { speed: 1, pitchSemitones: 0, pitchCents: 0 }),
+                                },
+                              ],
+                            });
+                          }}
                           className={`absolute top-1.5 bottom-1.5 rounded-[2px] border overflow-hidden select-none cursor-grab active:cursor-grabbing ${
+                            clip.muted ? 'opacity-45' : ''
+                          } ${
                             isSel
                               ? 'bg-[#222226] border-[var(--accent)]'
                               : 'bg-[#1a1a1e] border-[#3f3f46] hover:border-[#71717a]'
@@ -1428,7 +2275,10 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
                           {/* Clip Header Label */}
                           <div className="h-4 px-1.5 flex items-center justify-between bg-black/40 text-[9px] font-mono-tech text-[var(--text-primary)] truncate pointer-events-none">
                             <span className="truncate">{clip.name}</span>
-                            {clip.reversed && <span className="text-[var(--accent)] ml-1">REV</span>}
+                            <span className="flex items-center gap-1 ml-1 shrink-0">
+                              {clip.muted && <span className="text-[var(--danger)]">MUTE</span>}
+                              {clip.reversed && <span className="text-[var(--accent)]">REV</span>}
+                            </span>
                           </div>
 
                           {/* Waveform */}
@@ -1521,6 +2371,16 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
             onReset={() => {
               setFxRack(createDefaultFxRack());
               setIsDirty(true);
+            }}
+            onApplyPreset={(presetId: AudioFxPresetId, suggestedPitch?: number) => {
+              const preset = AUDIO_FX_PRESETS.find((p) => p.id === presetId);
+              if (!preset) return;
+              pushHistory();
+              setFxRack(preset.apply());
+              if (suggestedPitch !== undefined && selectedClip) {
+                patchClip(selectedClip.clip.id, { pitchSemitones: suggestedPitch });
+              }
+              pushToast(`Applied FX preset: ${preset.label}.`, 'info');
             }}
           />
         )}
@@ -1637,6 +2497,10 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
           onApply={handleCloneApply}
           onClose={() => setShowCloneModal(false)}
         />
+      )}
+
+      {ctxMenu && (
+        <ContextMenu x={ctxMenu.x} y={ctxMenu.y} items={ctxMenu.items} onClose={() => setCtxMenu(null)} />
       )}
     </div>
   );

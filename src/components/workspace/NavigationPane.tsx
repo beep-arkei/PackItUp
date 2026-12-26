@@ -5,6 +5,7 @@ import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
 import type { AssetEntry, AssetStatus, NavViewMode, TreeTagKey } from '../../core/types';
 import { PixelIcon, type PixelIconName } from '../ui/PixelIcon';
 import { ToolButton } from '../ui/ToolButton';
+import { ContextMenu } from '../ui/ContextMenu';
 import { AssetPreviewChip } from './AssetPreviewChip';
 import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
 
@@ -428,6 +429,7 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
 
   return (
     <aside
+      onContextMenu={(e) => e.preventDefault()}
       className="shrink-0 h-full flex flex-col bg-[var(--bg-panel)] border-r border-[var(--border)] min-h-0"
       style={{ width }}
     >
@@ -719,48 +721,54 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
 
       {/* Right-Click Context Menu */}
       {ctxMenu && (
-        <div
-          className="fixed z-[70] min-w-[190px] py-1 bg-[#18181b] border border-[#2e2e33] rounded-[2px]"
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {[
-            { label: 'Open', action: () => { setBatchGradingActive(false); setActivePath(ctxMenu.asset.path); } },
-            { label: 'Clone From Another File...', action: () => setCloneTargetPath(ctxMenu.asset.path) },
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          onClose={() => setCtxMenu(null)}
+          items={[
+            {
+              label: 'Open',
+              icon: 'folder-open',
+              action: () => {
+                setBatchGradingActive(false);
+                setActivePath(ctxMenu.asset.path);
+              },
+            },
+            {
+              label: 'Clone From Another File...',
+              icon: 'copy',
+              action: () => setCloneTargetPath(ctxMenu.asset.path),
+            },
             { divider: true },
-            { label: 'Mark Completed', action: () => void setAssetStatuses([ctxMenu.asset.path], 'completed') },
-            { label: 'Mark WIP', action: () => void setAssetStatuses([ctxMenu.asset.path], 'wip') },
-            { label: 'Mark Ignored', action: () => void setAssetStatuses([ctxMenu.asset.path], 'ignored') },
-            ...(ctxMenu.asset.edited
-              ? [
-                  { divider: true },
-                  {
-                    label:
-                      ctxMenu.asset.tags.mediaType === 'texture'
-                        ? 'Repair Texture (Restore Vanilla)'
-                        : 'Restore Vanilla',
-                    action: () => void resetAssetToVanilla([ctxMenu.asset.path]),
-                  },
-                ]
-              : []),
-          ].map((item, idx) =>
-            'divider' in item && item.divider ? (
-              <div key={idx} className="my-1 h-px bg-[#2e2e33]" />
-            ) : (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  item.action?.();
-                  setCtxMenu(null);
-                }}
-                className="w-full h-7 px-3 text-left text-[11px] text-[var(--text-primary)] hover:bg-[var(--accent-muted)] hover:text-[var(--accent)] cursor-pointer"
-              >
-                {item.label}
-              </button>
-            )
-          )}
-        </div>
+            {
+              label: 'Mark Completed',
+              icon: 'check',
+              checked: ctxMenu.asset.status === 'completed',
+              action: () => void setAssetStatuses([ctxMenu.asset.path], 'completed'),
+            },
+            {
+              label: 'Mark WIP',
+              checked: ctxMenu.asset.status === 'wip',
+              action: () => void setAssetStatuses([ctxMenu.asset.path], 'wip'),
+            },
+            {
+              label: 'Mark Ignored',
+              checked: ctxMenu.asset.status === 'ignored',
+              action: () => void setAssetStatuses([ctxMenu.asset.path], 'ignored'),
+            },
+            { divider: true },
+            {
+              label:
+                ctxMenu.asset.tags.mediaType === 'texture'
+                  ? 'Repair Texture (Restore Vanilla)'
+                  : 'Restore Vanilla',
+              icon: 'refresh',
+              disabled: !ctxMenu.asset.edited,
+              disabledReason: !ctxMenu.asset.edited ? 'Unedited' : undefined,
+              action: () => void resetAssetToVanilla([ctxMenu.asset.path]),
+            },
+          ]}
+        />
       )}
 
       {cloneTargetPath && (

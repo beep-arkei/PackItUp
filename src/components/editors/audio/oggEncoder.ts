@@ -184,7 +184,7 @@ export async function renderMultiTrackAndEncodeOgg(
     trackGain.connect(panner);
     panner.connect(fxBusIn);
 
-    const sortedClips = [...track.clips].sort((a, b) => a.startSec - b.startSec);
+    const sortedClips = [...track.clips].filter((c) => !c.muted).sort((a, b) => a.startSec - b.startSec);
 
     for (let i = 0; i < sortedClips.length; i++) {
       const clip = sortedClips[i];

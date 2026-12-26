@@ -77,6 +77,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   const [isDamagedBlank, setIsDamagedBlank] = useState(false);
   const [dims, setDims] = useState({ width: 16, height: 16 });
   const [vanillaDims, setVanillaDims] = useState<{ width: number; height: number } | null>(null);
+  const [vanillaOverlayData, setVanillaOverlayData] = useState<ImageData | null>(null);
   const [mcmetaRaw, setMcmetaRaw] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
   const [canvasDirty, setCanvasDirty] = useState(false);
@@ -243,11 +244,38 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
 
             // Detect edited textures that were wiped blank while vanilla has real pixels
             let damaged = false;
-            if (isCompletelyBlankRgba(decodedPng.data) && vanillaBin && bin.ownerId !== vanillaBin.ownerId) {
+            if (vanillaBin) {
               const vanDecoded = await decodePngRgba(vanillaBin.data);
-              if (vanDecoded && !isCompletelyBlankRgba(vanDecoded.data)) {
-                damaged = true;
+              if (vanDecoded) {
+                const vanScaled =
+                  vanDecoded.width !== target.width || vanDecoded.height !== target.height
+                    ? resampleRgbaNearest(
+                        vanDecoded.data,
+                        vanDecoded.width,
+                        vanDecoded.height,
+                        target.width,
+                        target.height
+                      )
+                    : vanDecoded.data;
+                setVanillaOverlayData(
+                  new ImageData(
+                    new Uint8ClampedArray(vanScaled.buffer as ArrayBuffer),
+                    target.width,
+                    target.height
+                  )
+                );
+                if (
+                  isCompletelyBlankRgba(decodedPng.data) &&
+                  bin.ownerId !== vanillaBin.ownerId &&
+                  !isCompletelyBlankRgba(vanDecoded.data)
+                ) {
+                  damaged = true;
+                }
+              } else {
+                setVanillaOverlayData(null);
               }
+            } else {
+              setVanillaOverlayData(null);
             }
             setIsDamagedBlank(damaged);
 
@@ -833,8 +861,12 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             width={dims.width}
             height={dims.height}
             initialImageData={imageData}
+            vanillaImageData={vanillaOverlayData}
             initialHasZeroAlphaRgb={hasZeroAlphaRgb}
             isEmissiveEyes={path.toLowerCase().includes('_eyes.png')}
+            onOpenPixelize={openPixelizeForCurrent}
+            onOpenClone={() => setShowCloneModal(true)}
+            onResetVanilla={assetEntry?.edited ? () => void resetAssetToVanilla([path]) : undefined}
             onCompositeChange={handleCompositeChange}
             onDirtyChange={setCanvasDirty}
             onTelemetry={updateTelemetry}

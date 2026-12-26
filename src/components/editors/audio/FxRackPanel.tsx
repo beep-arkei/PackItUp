@@ -3,6 +3,7 @@ import { RotaryDial } from '../../ui/RotaryDial';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
+import { AUDIO_FX_PRESETS, type AudioFxPresetId } from '../../../core/audioEditOps';
 import type {
   BitcrusherParams,
   CompressorParams,
@@ -18,9 +19,15 @@ interface FxRackPanelProps {
   modules: FxModuleState[];
   onChange: (next: FxModuleState[]) => void;
   onReset: () => void;
+  onApplyPreset?: (presetId: AudioFxPresetId, suggestedPitch?: number) => void;
 }
 
-export const FxRackPanel: React.FC<FxRackPanelProps> = ({ modules, onChange, onReset }) => {
+export const FxRackPanel: React.FC<FxRackPanelProps> = ({
+  modules,
+  onChange,
+  onReset,
+  onApplyPreset,
+}) => {
   const patchModule = (id: string, patch: Partial<FxModuleState>) => {
     onChange(modules.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   };
@@ -50,6 +57,30 @@ export const FxRackPanel: React.FC<FxRackPanelProps> = ({ modules, onChange, onR
           Reset
         </ToolButton>
       </div>
+
+      {/* Minecraft FX Presets */}
+      <select
+        defaultValue=""
+        onChange={(e) => {
+          const id = e.target.value as AudioFxPresetId;
+          e.target.value = '';
+          const preset = AUDIO_FX_PRESETS.find((p) => p.id === id);
+          if (!preset) return;
+          if (onApplyPreset) {
+            onApplyPreset(id, preset.suggestedPitchSemitones);
+          } else {
+            onChange(preset.apply());
+          }
+        }}
+        className="h-7 px-2 text-[11px] bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px] text-[var(--text-primary)]"
+      >
+        <option value="">Apply Minecraft FX Preset...</option>
+        {AUDIO_FX_PRESETS.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.label}
+          </option>
+        ))}
+      </select>
 
       {modules.map((mod, idx) => (
         <div
