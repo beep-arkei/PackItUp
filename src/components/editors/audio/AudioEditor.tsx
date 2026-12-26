@@ -27,6 +27,7 @@ import {
 import { MicRecorderDock, type RecordInsertMode } from './MicRecorderDock';
 import { NoiseCleanupPanel } from './NoiseCleanupPanel';
 import { FxRackPanel } from './FxRackPanel';
+import { DockablePanel } from '../../workspace/DockablePanel';
 import {
   AUDIO_FX_PRESETS,
   applySilenceRangeToSamples,
@@ -2343,46 +2344,50 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
           </div>
         </div>
 
-        {/* Collapsible Right Inspectors */}
+        {/* Dockable Noise Cleanup & FX Rack Panels */}
         {showCleanup && (
-          <NoiseCleanupPanel
-            settings={cleanupSettings}
-            noiseProfile={noiseProfile}
-            hasNoiseSelection={Boolean(noiseSelection)}
-            bypassCleanup={bypassCleanup}
-            rendering={cleaningBusy}
-            onChange={(patch) => {
-              setCleanupSettings((prev) => ({ ...prev, ...patch }));
-              setBypassCleanup(false);
-            }}
-            onCaptureNoisePrint={handleCaptureNoisePrint}
-            onToggleBypass={setBypassCleanup}
-            onApply={() => void handleApplyCleanup()}
-            onReset={() => setCleanupSettings(DEFAULT_CLEANUP_SETTINGS)}
-          />
+          <DockablePanel id="noise-cleanup" title="Noise Cleanup">
+            <NoiseCleanupPanel
+              settings={cleanupSettings}
+              noiseProfile={noiseProfile}
+              hasNoiseSelection={Boolean(noiseSelection)}
+              bypassCleanup={bypassCleanup}
+              rendering={cleaningBusy}
+              onChange={(patch) => {
+                setCleanupSettings((prev) => ({ ...prev, ...patch }));
+                setBypassCleanup(false);
+              }}
+              onCaptureNoisePrint={handleCaptureNoisePrint}
+              onToggleBypass={setBypassCleanup}
+              onApply={() => void handleApplyCleanup()}
+              onReset={() => setCleanupSettings(DEFAULT_CLEANUP_SETTINGS)}
+            />
+          </DockablePanel>
         )}
         {showFxRack && (
-          <FxRackPanel
-            modules={fxRack}
-            onChange={(next) => {
-              setFxRack(next);
-              setIsDirty(true);
-            }}
-            onReset={() => {
-              setFxRack(createDefaultFxRack());
-              setIsDirty(true);
-            }}
-            onApplyPreset={(presetId: AudioFxPresetId, suggestedPitch?: number) => {
-              const preset = AUDIO_FX_PRESETS.find((p) => p.id === presetId);
-              if (!preset) return;
-              pushHistory();
-              setFxRack(preset.apply());
-              if (suggestedPitch !== undefined && selectedClip) {
-                patchClip(selectedClip.clip.id, { pitchSemitones: suggestedPitch });
-              }
-              pushToast(`Applied FX preset: ${preset.label}.`, 'info');
-            }}
-          />
+          <DockablePanel id="fx-rack" title="FX Rack">
+            <FxRackPanel
+              modules={fxRack}
+              onChange={(next) => {
+                setFxRack(next);
+                setIsDirty(true);
+              }}
+              onReset={() => {
+                setFxRack(createDefaultFxRack());
+                setIsDirty(true);
+              }}
+              onApplyPreset={(presetId: AudioFxPresetId, suggestedPitch?: number) => {
+                const preset = AUDIO_FX_PRESETS.find((p) => p.id === presetId);
+                if (!preset) return;
+                pushHistory();
+                setFxRack(preset.apply());
+                if (suggestedPitch !== undefined && selectedClip) {
+                  patchClip(selectedClip.clip.id, { pitchSemitones: suggestedPitch });
+                }
+                pushToast(`Applied FX preset: ${preset.label}.`, 'info');
+              }}
+            />
+          </DockablePanel>
         )}
       </div>
 

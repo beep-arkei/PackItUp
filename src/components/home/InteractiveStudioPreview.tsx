@@ -2,55 +2,101 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RotaryDial } from '../ui/RotaryDial';
 
-type PreviewTab = 'pixel' | 'audio' | 'wireframe';
+type PreviewTab = 'pixel' | 'audio' | 'visual' | 'items' | 'reload';
 
-// Pure geometric bar heights representing an abstract envelope scrubber (not an audio asset)
+const TABS: { id: PreviewTab; label: string }[] = [
+  { id: 'pixel', label: 'Pixel & Dock' },
+  { id: 'audio', label: 'Audio & SFX' },
+  { id: 'visual', label: 'Visual Studios' },
+  { id: 'items', label: 'Item Defs' },
+  { id: 'reload', label: 'Live Reload' },
+];
+
+// Abstract geometric envelope heights (not an audio asset)
 const WAVEFORM_BARS = [
-  14, 22, 34, 28, 48, 62, 44, 72, 86, 68, 52, 78, 92, 66, 48, 58, 74, 88,
-  64, 46, 38, 60, 70, 54, 42, 30, 56, 76, 62, 40, 26, 34, 48, 32, 20, 12,
+  16, 28, 42, 34, 60, 74, 52, 84, 92, 72, 54, 80, 96, 68, 46, 62, 78, 90,
+  66, 48, 38, 64, 74, 56, 44, 34, 58, 76, 60, 42, 26, 36, 52, 30, 22, 14,
 ];
 
 const PALETTE = ['#d99b38', '#f4f4f5', '#71717a', 'transparent'];
 
 export const InteractiveStudioPreview: React.FC = () => {
   const [tab, setTab] = useState<PreviewTab>('pixel');
+  const [paused, setPaused] = useState(false);
+  const [inView, setInView] = useState(true);
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  // Pixel Grid interactive state — starts completely empty (zero fake textures)
+  // Tab 1: Pixel + Dockable wireframe
   const [cells, setCells] = useState<string[]>(() => Array(256).fill('transparent'));
   const [brushColor, setBrushColor] = useState('#d99b38');
+  const [tileGuide, setTileGuide] = useState(true);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
-  const [gridOpacity, setGridOpacity] = useState(14);
   const paintingRef = useRef(false);
+  const mountRef = useRef<HTMLDivElement>(null);
 
-  // Audio DSP interactive state
-  const [playheadPct, setPlayheadPct] = useState(38);
+  // Tab 2: Audio & SFX
+  const [playheadPct, setPlayheadPct] = useState(34);
   const [speed, setSpeed] = useState(1.0);
   const [pitch, setPitch] = useState(0);
-  const [gain, setGain] = useState(100);
 
-  // 3D Wireframe interactive state
-  const [yawDeg, setYawDeg] = useState(38);
-  const mountRef = useRef<HTMLDivElement>(null);
-  const cubeRef = useRef<THREE.Group | null>(null);
-  const yawRef = useRef(38);
+  // Tab 3: Visual Studios schematic
+  const [visualMode, setVisualMode] = useState<'panorama' | 'darkgui' | 'painting'>('darkgui');
+  const [splitPct, setSplitPct] = useState(50);
 
+  // Tab 4: Item Model Definitions (1.21.4+)
+  const [cmdVal, setCmdVal] = useState(101);
+
+  // Observe visibility so off-screen WebGL/timers pause cleanly
   useEffect(() => {
-    yawRef.current = yawDeg;
-  }, [yawDeg]);
+    const el = rootRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => setInView(entries[0]?.isIntersecting ?? true),
+      { threshold: 0.1 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
-  // Mount real Three.js wireframe cube when wireframe tab is active
+  // Auto-cycle every 7s when not paused & visible
   useEffect(() => {
-    if (tab !== 'wireframe') return;
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (paused || !inView || reduced) return;
+    const t = window.setInterval(() => {
+      setTab((prev) => {
+        const idx = TABS.findIndex((x) => x.id === prev);
+        return TABS[(idx + 1) % TABS.length].id;
+      });
+    }, 7000);
+    return () => window.clearInterval(t);
+  }, [paused, inView]);
+
+  // Subtle playhead glide on Audio tab
+  useEffect(() => {
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (tab !== 'audio' || !inView || reduced) return;
+    const id = window.setInterval(() => {
+      setPlayheadPct((p) => (p >= 96 ? 4 : p + 0.6));
+    }, 50);
+    return () => window.clearInterval(id);
+  }, [tab, inView]);
+
+  // Rotating wireframe block/rig inside Pixel & Dock tab (strictly geometric wireframe — zero textures)
+  useEffect(() => {
+    if (tab !== 'pixel' || !inView) return;
     const container = mountRef.current;
     if (!container) return;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0e0e10);
-
-    const w = container.clientWidth || 420;
-    const h = container.clientHeight || 240;
-    const camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 50);
-    camera.position.set(0, 0.6, 3.3);
+    const w = container.clientWidth || 160;
+    const h = container.clientHeight || 160;
+    const camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 50);
+    camera.position.set(0, 0.5, 3.0);
     camera.lookAt(0, 0, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -60,41 +106,28 @@ export const InteractiveStudioPreview: React.FC = () => {
     container.appendChild(renderer.domElement);
 
     const group = new THREE.Group();
-    const outerGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.3, 1.3, 1.3));
-    const outerLine = new THREE.LineSegments(
-      outerGeo,
+    const outer = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.15, 1.15, 1.15)),
       new THREE.LineBasicMaterial({ color: 0xd99b38 })
     );
-    const innerGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.65, 0.65, 0.65));
-    const innerLine = new THREE.LineSegments(
-      innerGeo,
+    const inner = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(0.62, 0.62, 0.62)),
       new THREE.LineBasicMaterial({ color: 0x52525b })
     );
-    const grid = new THREE.GridHelper(3.6, 12, 0x3f3f46, 0x1d1d21);
-    grid.position.y = -0.92;
-
-    group.add(outerLine);
-    group.add(innerLine);
+    group.add(outer, inner);
     scene.add(group);
-    scene.add(grid);
-    cubeRef.current = group;
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     let raf = 0;
-    let angle = (yawRef.current * Math.PI) / 180;
-
-    const renderFrame = () => {
-      raf = requestAnimationFrame(renderFrame);
-      if (!reducedMotion) {
-        angle += 0.005;
-      } else {
-        angle = (yawRef.current * Math.PI) / 180;
-      }
-      group.rotation.y = angle + (reducedMotion ? 0 : (yawRef.current * Math.PI) / 180 * 0.25);
-      group.rotation.x = 0.36;
+    let angle = 0.6;
+    const loop = () => {
+      raf = requestAnimationFrame(loop);
+      if (!reduced) angle += 0.008;
+      group.rotation.y = angle;
+      group.rotation.x = 0.4;
       renderer.render(scene, camera);
     };
-    renderFrame();
+    loop();
 
     const ro = new ResizeObserver(() => {
       const nw = container.clientWidth;
@@ -110,237 +143,347 @@ export const InteractiveStudioPreview: React.FC = () => {
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      outerGeo.dispose();
-      innerGeo.dispose();
+      outer.geometry.dispose();
+      (outer.material as THREE.Material).dispose();
+      inner.geometry.dispose();
+      (inner.material as THREE.Material).dispose();
       renderer.dispose();
     };
-  }, [tab]);
+  }, [tab, inView]);
 
   const paintCell = (idx: number) => {
     setCells((prev) => {
-      if (prev[idx] === brushColor) return prev;
       const next = [...prev];
       next[idx] = brushColor;
       return next;
     });
   };
 
+  const activeTabIdx = TABS.findIndex((t) => t.id === tab);
+  const resolvedTier = cmdVal >= 300 ? 'mythic_blade' : cmdVal >= 200 ? 'ember_blade' : cmdVal >= 100 ? 'frost_blade' : 'diamond_sword';
+
   return (
     <div
-      className="w-full border border-[#2e2e33] bg-[#18181b] rounded-[2px] flex flex-col overflow-hidden"
-      onPointerUp={() => {
-        paintingRef.current = false;
-      }}
-      onPointerLeave={() => {
-        paintingRef.current = false;
-        setCursor(null);
-      }}
+      ref={rootRef}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      className="w-full bg-[#18181b] border border-[#2e2e33] rounded-[2px] overflow-hidden select-none"
     >
-      {/* Window Titlebar Chrome */}
-      <div className="h-8 px-2.5 flex items-center justify-between bg-[#121214] border-b border-[#2e2e33]">
-        <div className="flex items-center gap-1">
-          {(
-            [
-              ['pixel', 'Pixel Grid'],
-              ['audio', 'Audio DSP'],
-              ['wireframe', '3D Wireframe'],
-            ] as [PreviewTab, string][]
-          ).map(([id, label]) => (
+      {/* Window chrome + 5 sliding tabs */}
+      <div className="h-9 px-2.5 bg-[#121214] border-b border-[#2e2e33] flex items-center justify-between gap-2 overflow-x-auto">
+        <div className="relative flex items-center gap-0.5 shrink-0">
+          {TABS.map((t) => (
             <button
-              key={id}
+              key={t.id}
               type="button"
-              onClick={() => setTab(id)}
-              className={`relative h-6 px-2.5 text-[11px] font-medium cursor-pointer transition-colors duration-100 rounded-[2px] ${
-                tab === id
-                  ? 'text-[var(--text-primary)] bg-[#222226]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+              onClick={() => {
+                setPaused(true);
+                setTab(t.id);
+              }}
+              className={`relative h-7 px-2.5 font-mono-tech text-[10px] cursor-pointer transition-colors ${
+                tab === t.id ? 'text-[#d99b38]' : 'text-[#71717a] hover:text-[#f4f4f5]'
               }`}
             >
-              {label}
-              {tab === id && (
-                <span className="absolute bottom-0 left-1 right-1 h-[2px] bg-[var(--accent)]" />
-              )}
+              {t.label}
             </button>
           ))}
+          <span
+            aria-hidden="true"
+            className="absolute bottom-0 h-[2px] bg-[#d99b38] transition-all duration-200"
+            style={{
+              width: `${100 / TABS.length}%`,
+              left: `${(activeTabIdx * 100) / TABS.length}%`,
+            }}
+          />
         </div>
-        <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
-          LIVE UI
+        <span className="hidden sm:inline font-mono-tech text-[9px] text-[#52525b] shrink-0">
+          {paused ? 'MANUAL' : 'AUTO'}
         </span>
       </div>
 
       {/* Viewport */}
-      <div className="h-[270px] bg-[#0e0e10] flex">
+      <div className="h-[290px] bg-[#0e0e10] p-3 flex flex-col justify-between overflow-hidden">
         {tab === 'pixel' && (
-          <>
-            <div className="flex-1 min-w-0 flex items-center justify-center p-4 bg-pixel-grid">
-              <div
-                className="w-[208px] h-[208px] grid border border-[#3f3f46] bg-[#121214] cursor-crosshair select-none"
-                style={{
-                  touchAction: 'none',
-                  gridTemplateColumns: 'repeat(16, minmax(0, 1fr))',
-                  gridTemplateRows: 'repeat(16, minmax(0, 1fr))',
-                }}
-              >
-                {cells.map((bg, idx) => {
-                  const x = idx % 16;
-                  const y = Math.floor(idx / 16);
-                  return (
+          <div className="flex-1 min-h-0 flex gap-3 items-stretch">
+            {/* Empty interactive 16x16 pixel grid */}
+            <div className="flex-1 min-w-0 flex flex-col gap-2">
+              <div className="flex items-center justify-between text-[9px] font-mono-tech text-[#71717a]">
+                <span>16×16 CANVAS · {tileGuide ? '3×3 TILE ON' : 'SINGLE'}</span>
+                <button
+                  type="button"
+                  onClick={() => setTileGuide((v) => !v)}
+                  className="text-[#d99b38] hover:underline cursor-pointer"
+                >
+                  Toggle Tile
+                </button>
+              </div>
+              <div className="flex-1 flex items-center justify-center">
+                <div
+                  className={`grid grid-cols-16 border ${tileGuide ? 'border-[#d99b38]/60' : 'border-[#2e2e33]'}`}
+                  style={{ width: 176, height: 176, backgroundColor: '#141417' }}
+                  onMouseLeave={() => {
+                    paintingRef.current = false;
+                    setCursor(null);
+                  }}
+                  onMouseUp={() => {
+                    paintingRef.current = false;
+                  }}
+                >
+                  {cells.map((col, idx) => (
                     <div
                       key={idx}
-                      onPointerDown={(e) => {
-                        e.preventDefault();
+                      onMouseDown={() => {
                         paintingRef.current = true;
                         paintCell(idx);
                       }}
-                      onPointerEnter={() => {
-                        setCursor({ x, y });
+                      onMouseEnter={() => {
+                        setCursor({ x: idx % 16, y: Math.floor(idx / 16) });
                         if (paintingRef.current) paintCell(idx);
                       }}
+                      className="border-[0.5px] border-white/[0.04] cursor-crosshair"
+                      style={{ backgroundColor: col }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1">
+                  {PALETTE.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setBrushColor(c)}
+                      className={`w-4 h-4 border cursor-pointer ${
+                        brushColor === c ? 'border-[#d99b38]' : 'border-[#3f3f46]'
+                      } ${c === 'transparent' ? 'checkerboard' : ''}`}
+                      style={c === 'transparent' ? undefined : { backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+                <span className="font-mono-tech text-[9px] text-[#71717a]">
+                  {cursor ? `X:${cursor.x} Y:${cursor.y}` : 'DRAW PIXELS'}
+                </span>
+              </div>
+            </div>
+
+            {/* Dockable Wireframe Panel */}
+            <div className="w-[155px] shrink-0 border border-[#2e2e33] bg-[#18181b] flex flex-col">
+              <div className="h-5 px-1.5 bg-[#141417] border-b border-[#2e2e33] flex items-center justify-between font-mono-tech text-[8px] uppercase text-[#a1a1aa]">
+                <span>3D Dock</span>
+                <span className="text-[#d99b38]">⋮⋮</span>
+              </div>
+              <div ref={mountRef} className="flex-1 min-h-0" />
+              <div className="h-5 px-1.5 border-t border-[#2e2e33] font-mono-tech text-[8px] text-[#71717a] flex items-center justify-between">
+                <span>DRAG / FLOAT</span>
+                <span>NEAREST</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'audio' && (
+          <div className="flex-1 min-h-0 flex flex-col justify-between gap-2.5">
+            <div className="relative flex-1 bg-[#141417] border border-[#2e2e33] p-2.5 flex flex-col justify-center gap-2 overflow-hidden">
+              <div className="flex items-end gap-[3px] h-[72px]">
+                {WAVEFORM_BARS.map((h, i) => {
+                  const pct = (i / WAVEFORM_BARS.length) * 100;
+                  const passed = pct < playheadPct;
+                  return (
+                    <div
+                      key={i}
+                      className="flex-1 transition-colors duration-75"
                       style={{
-                        backgroundColor: bg,
-                        borderRight: `1px solid rgba(255,255,255,${gridOpacity / 100})`,
-                        borderBottom: `1px solid rgba(255,255,255,${gridOpacity / 100})`,
+                        height: `${h}%`,
+                        backgroundColor: passed ? '#d99b38' : '#3f3f46',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+              {/* Simulated right-click menu badge */}
+              <div className="absolute right-4 top-3 px-2 py-1 bg-[#18181b] border border-[#3f3f46] font-mono-tech text-[9px] text-[#f4f4f5]">
+                Right-Click → <span className="text-[#d99b38]">Split at Cursor</span>
+              </div>
+              {/* Playhead */}
+              <div
+                className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#f4f4f5]"
+                style={{ left: `${playheadPct}%` }}
+              />
+              {/* Segmented VU meter */}
+              <div className="flex items-center gap-1 pt-1 border-t border-[#222226]">
+                <span className="font-mono-tech text-[8px] text-[#71717a] w-8">VU</span>
+                {Array.from({ length: 16 }).map((_, i) => {
+                  const active = i < 9 + Math.round(Math.sin(playheadPct * 0.3) * 3);
+                  return (
+                    <span
+                      key={i}
+                      className="h-2 flex-1"
+                      style={{
+                        backgroundColor: !active
+                          ? '#222226'
+                          : i >= 13
+                            ? '#dc5252'
+                            : i >= 10
+                              ? '#d99b38'
+                              : '#3ea66b',
                       }}
                     />
                   );
                 })}
               </div>
             </div>
-            <div className="w-[126px] shrink-0 p-3 border-l border-[#2e2e33] bg-[#18181b] flex flex-col justify-between">
-              <div className="flex flex-col gap-2">
-                <span className="inspector-heading">Swatch</span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {PALETTE.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      title={c === 'transparent' ? 'Eraser' : c}
-                      onClick={() => setBrushColor(c)}
-                      className={`h-6 border rounded-[2px] cursor-pointer ${
-                        brushColor === c ? 'border-[var(--accent)]' : 'border-[#3f3f46]'
-                      } ${c === 'transparent' ? 'checkerboard' : ''}`}
-                      style={{ backgroundColor: c === 'transparent' ? undefined : c }}
-                    />
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCells(Array(256).fill('transparent'))}
-                  className="h-6 text-[10px] font-mono-tech bg-[#222226] hover:bg-[#2a2a30] border border-[#2e2e33] rounded-[2px] text-[var(--text-secondary)] cursor-pointer"
-                >
-                  Clear Grid
-                </button>
+            <div className="flex items-center justify-around bg-[#18181b] border border-[#2e2e33] py-2">
+              <RotaryDial label="Speed" value={speed} min={0.25} max={3} step={0.05} defaultValue={1} unit="x" size={34} onChange={setSpeed} />
+              <RotaryDial label="Pitch" value={pitch} min={-12} max={12} defaultValue={0} unit="st" size={34} onChange={setPitch} />
+              <div className="font-mono-tech text-[9px] text-[#a1a1aa] text-right">
+                <div className="text-[#3ea66b]">OGG VORBIS</div>
+                <div className="text-[#71717a]">AUTO MONO/3D</div>
               </div>
-              <div className="flex justify-center">
-                <RotaryDial
-                  label="Grid"
-                  value={gridOpacity}
-                  min={0}
-                  max={35}
-                  step={1}
-                  defaultValue={14}
-                  unit="%"
-                  size={40}
-                  onChange={setGridOpacity}
-                />
-              </div>
-            </div>
-          </>
-        )}
-
-        {tab === 'audio' && (
-          <div className="flex-1 flex flex-col justify-between p-4 gap-3">
-            <div className="flex items-center justify-between text-[10px] font-mono-tech text-[var(--text-muted)]">
-              <span>VECTOR WAVEFORM SCRUBBER</span>
-              <span className="text-[var(--accent)]">
-                {((playheadPct / 100) * 2.4).toFixed(2)}s / 2.40s
-              </span>
-            </div>
-
-            <div
-              onPointerDown={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                setPlayheadPct(Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)));
-              }}
-              className="relative flex-1 bg-[#121214] border border-[#2e2e33] px-3 flex items-center justify-between gap-[3px] cursor-ew-resize"
-            >
-              {WAVEFORM_BARS.map((h, i) => {
-                const pct = (i / (WAVEFORM_BARS.length - 1)) * 100;
-                const active = pct <= playheadPct;
-                const scaledH = Math.min(94, Math.max(8, h * (gain / 100)));
-                return (
-                  <div
-                    key={i}
-                    className="flex-1 transition-all duration-100"
-                    style={{
-                      height: `${scaledH}%`,
-                      backgroundColor: active ? '#d99b38' : '#3f3f46',
-                    }}
-                  />
-                );
-              })}
-              <span
-                className="pointer-events-none absolute top-0 bottom-0 w-[2px] bg-[#f4f4f5]"
-                style={{ left: `${playheadPct}%` }}
-              />
-            </div>
-
-            <div className="flex items-center justify-around pt-1 border-t border-[#2e2e33]">
-              <RotaryDial label="Speed" value={speed} min={0.25} max={3} step={0.05} defaultValue={1} unit="x" size={40} onChange={setSpeed} />
-              <RotaryDial label="Pitch" value={pitch} min={-12} max={12} step={1} defaultValue={0} unit="st" size={40} onChange={setPitch} />
-              <RotaryDial label="Gain" value={gain} min={20} max={180} step={5} defaultValue={100} unit="%" size={40} onChange={setGain} />
             </div>
           </div>
         )}
 
-        {tab === 'wireframe' && (
-          <>
-            <div ref={mountRef} className="flex-1 min-w-0 h-full bg-[#0e0e10]" />
-            <div className="w-[126px] shrink-0 p-3 border-l border-[#2e2e33] bg-[#18181b] flex flex-col items-center justify-between">
-              <div className="w-full flex flex-col gap-1 font-mono-tech text-[10px] text-[var(--text-muted)]">
-                <span className="inspector-heading">Scene</span>
-                <span>EDGES ONLY</span>
-                <span className="text-[var(--text-secondary)]">Three.js</span>
+        {tab === 'visual' && (
+          <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  ['darkgui', 'HUD Dark Mode'],
+                  ['panorama', '360° Panorama'],
+                  ['painting', 'Painting Wall'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setVisualMode(id)}
+                  className={`h-6 px-2 font-mono-tech text-[9px] border rounded-[2px] cursor-pointer ${
+                    visualMode === id
+                      ? 'bg-[var(--accent-muted)] border-[#d99b38] text-[#d99b38]'
+                      : 'bg-[#18181b] border-[#2e2e33] text-[#a1a1aa]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {visualMode === 'darkgui' && (
+              <div className="flex-1 relative border border-[#2e2e33] overflow-hidden flex items-center justify-center bg-[#c6c6c6]">
+                <div
+                  className="absolute inset-y-0 right-0 bg-[#1c1c20] border-l-2 border-[#d99b38]"
+                  style={{ left: `${splitPct}%` }}
+                />
+                <div className="relative z-10 grid grid-cols-5 gap-1.5">
+                  {Array.from({ length: 10 }).map((_, i) => (
+                    <div key={i} className="w-7 h-7 border border-[#52525b] bg-black/25" />
+                  ))}
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={85}
+                  value={splitPct}
+                  onChange={(e) => setSplitPct(Number(e.target.value))}
+                  aria-label="Dark Mode GUI split slider"
+                  className="studio-slider absolute bottom-2 left-4 right-4 z-20"
+                />
               </div>
-              <RotaryDial
-                label="Angle"
-                value={yawDeg}
+            )}
+
+            {visualMode === 'panorama' && (
+              <div className="flex-1 border border-[#2e2e33] bg-[#141417] grid grid-cols-3 gap-2 p-3 items-center justify-items-center">
+                {['0 Front', '1 Right', '2 Back', '3 Left', '4 Top', '5 Bottom'].map((face) => (
+                  <div
+                    key={face}
+                    className="w-full h-16 border border-dashed border-[#3f3f46] bg-[#18181b] flex items-center justify-center font-mono-tech text-[9px] text-[#a1a1aa]"
+                  >
+                    {face}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {visualMode === 'painting' && (
+              <div className="flex-1 border border-[#2e2e33] bg-[#141417] bg-pixel-grid flex items-center justify-center p-4">
+                <div className="w-40 h-28 border-2 border-[#3f362c] bg-[#1e1a16] p-2 flex flex-col items-center justify-center gap-1">
+                  <div className="w-full h-full border border-dashed border-[#d99b38] flex flex-col items-center justify-center font-mono-tech text-[10px] text-[#d99b38]">
+                    <span>4×3 BLOCKS</span>
+                    <span className="text-[8px] text-[#a1a1aa]">LOCKED 128×96 @ 32x</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'items' && (
+          <div className="flex-1 min-h-0 flex flex-col justify-between gap-2.5">
+            <div className="p-3 bg-[#141417] border border-[#2e2e33] flex flex-col gap-2 font-mono-tech text-[10px]">
+              <div className="text-[#d99b38]">minecraft:range_dispatch</div>
+              <div className="pl-3 flex flex-col gap-1 border-l border-[#2e2e33]">
+                <div className={cmdVal >= 100 && cmdVal < 200 ? 'text-[#3ea66b]' : 'text-[#71717a]'}>
+                  threshold: 100 → item/frost_blade
+                </div>
+                <div className={cmdVal >= 200 && cmdVal < 300 ? 'text-[#3ea66b]' : 'text-[#71717a]'}>
+                  threshold: 200 → item/ember_blade
+                </div>
+                <div className={cmdVal >= 300 ? 'text-[#3ea66b]' : 'text-[#71717a]'}>
+                  threshold: 300 → item/mythic_blade
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between font-mono-tech text-[10px]">
+                <span className="text-[#a1a1aa]">Simulate custom_model_data</span>
+                <span className="text-[#d99b38]">{cmdVal} ({resolvedTier})</span>
+              </div>
+              <input
+                type="range"
                 min={0}
-                max={360}
-                step={1}
-                defaultValue={38}
-                unit="°"
-                size={44}
-                onChange={setYawDeg}
+                max={350}
+                step={10}
+                value={cmdVal}
+                onChange={(e) => setCmdVal(Number(e.target.value))}
+                className="studio-slider w-full"
               />
             </div>
-          </>
-        )}
-      </div>
 
-      {/* Bottom 24px Status Strip */}
-      <div className="h-6 px-2.5 flex items-center justify-between bg-[#121214] border-t border-[#2e2e33] font-mono-tech text-[10px] text-[var(--text-muted)]">
-        <div className="flex items-center gap-3">
-          {tab === 'pixel' ? (
-            <>
-              <span>X:{cursor ? cursor.x : '-'} Y:{cursor ? cursor.y : '-'}</span>
-              <span>16×16</span>
-              <span>BLANK CANVAS</span>
-            </>
-          ) : tab === 'audio' ? (
-            <>
-              <span>{speed.toFixed(2)}x</span>
-              <span>{pitch >= 0 ? `+${pitch}` : pitch}st</span>
-              <span>VORBIS .OGG</span>
-            </>
-          ) : (
-            <>
-              <span>YAW:{yawDeg}°</span>
-              <span>WIREFRAME</span>
-            </>
-          )}
-        </div>
-        <span>Zero Bundled Assets</span>
+            <div className="p-2 bg-[#18181b] border border-[#2e2e33] font-mono-tech text-[10px] text-[#3ea66b] truncate">
+              /give @p minecraft:diamond_sword[minecraft:custom_model_data=&#123;floats:[{cmdVal}]&#125;]
+            </div>
+          </div>
+        )}
+
+        {tab === 'reload' && (
+          <div className="flex-1 min-h-0 flex flex-col justify-center gap-4 px-2">
+            <div className="grid grid-cols-3 gap-2 items-center">
+              {[
+                { title: 'Delta Sync', sub: 'Modified files only', accent: '#d99b38' },
+                { title: 'resourcepacks/', sub: 'Uncompressed folder', accent: '#539bf5' },
+                { title: 'F3 + T Reload', sub: 'Verified GLFW30', accent: '#3ea66b' },
+              ].map((step) => (
+                <div
+                  key={step.title}
+                  className="p-3 bg-[#18181b] border border-[#2e2e33] text-center flex flex-col gap-1"
+                  style={{ borderTopColor: step.accent, borderTopWidth: 2 }}
+                >
+                  <div className="text-[11px] font-semibold text-[#f4f4f5]">{step.title}</div>
+                  <div className="font-mono-tech text-[9px] text-[#71717a]">{step.sub}</div>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-center gap-2 font-mono-tech text-[10px] text-[#a1a1aa]">
+              <span className="px-1.5 py-0.5 bg-[#18181b] border border-[#3f3f46]">Ctrl</span>
+              <span>+</span>
+              <span className="px-1.5 py-0.5 bg-[#18181b] border border-[#3f3f46]">Shift</span>
+              <span>+</span>
+              <span className="px-1.5 py-0.5 bg-[#18181b] border border-[#3f3f46]">P</span>
+              <span className="text-[#71717a] ml-1">Zero PowerShell · Win32 SendInput</span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

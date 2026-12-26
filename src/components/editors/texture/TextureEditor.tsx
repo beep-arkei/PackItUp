@@ -6,6 +6,7 @@ import { ColorGradingPanel, canvasToPngBuffer } from './ColorGradingPanel';
 import { McmetaTimeline } from './McmetaTimeline';
 import { Texture3DPreview } from './Texture3DPreview';
 import { Equipment3DPreview } from './Equipment3DPreview';
+import { DockablePanel } from '../../workspace/DockablePanel';
 import { PixelizeModal } from './PixelizeModal';
 import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
 import { computeTextureCanvasDimensions } from '../../../core/pixelize';
@@ -976,27 +977,31 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           />
         )}
 
-        {show3D && isEquipmentTexturePath(path) && !forceGeneric3D ? (
-          <Equipment3DPreview
-            texturePath={path}
-            liveCanvas={liveCanvasSnapshot}
-            hoveredPixel={hoveredPixel}
-            onHoverUvRegion={setHoveredUvRegion}
-            onRequestCanvasRefresh={() => {
-              if (liveCanvasRef.current) {
-                const copy = cloneCanvasSnapshot(liveCanvasRef.current);
-                if (copy) setLiveCanvasSnapshot(copy);
-              }
-            }}
-            onSwitchToGeneric3D={() => setForceGeneric3D(true)}
-          />
-        ) : show3D ? (
-          <Texture3DPreview
-            texturePath={path}
-            liveCanvas={liveCanvasSnapshot}
-            resolveSiblingTexture={resolveSiblingTexture}
-          />
-        ) : null}
+        {show3D && (
+          <DockablePanel id="preview3d" title="3D Preview">
+            {isEquipmentTexturePath(path) && !forceGeneric3D ? (
+              <Equipment3DPreview
+                texturePath={path}
+                liveCanvas={liveCanvasSnapshot}
+                hoveredPixel={hoveredPixel}
+                onHoverUvRegion={setHoveredUvRegion}
+                onRequestCanvasRefresh={() => {
+                  if (liveCanvasRef.current) {
+                    const copy = cloneCanvasSnapshot(liveCanvasRef.current);
+                    if (copy) setLiveCanvasSnapshot(copy);
+                  }
+                }}
+                onSwitchToGeneric3D={() => setForceGeneric3D(true)}
+              />
+            ) : (
+              <Texture3DPreview
+                texturePath={path}
+                liveCanvas={liveCanvasSnapshot}
+                resolveSiblingTexture={resolveSiblingTexture}
+              />
+            )}
+          </DockablePanel>
+        )}
       </div>
 
       {pixelizeState && (

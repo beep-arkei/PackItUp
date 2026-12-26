@@ -3,6 +3,9 @@ import { useProject } from '../../state/ProjectContext';
 import { TopMenuBar } from './TopMenuBar';
 import { StatusBar } from './StatusBar';
 import { NavigationPane } from './NavigationPane';
+import { DockablePanel } from './DockablePanel';
+import { DockZoneContainer, FloatingDockLayer } from './DockZoneContainer';
+import { useWorkspaceLayout } from '../../state/WorkspaceLayoutContext';
 import { EmptyState } from '../ui/EmptyState';
 import { TextureEditor, BatchColorGradingView } from '../editors/texture/TextureEditor';
 import { AudioEditor } from '../editors/audio/AudioEditor';
@@ -35,11 +38,67 @@ export const WorkspaceShell: React.FC = () => {
     updateActiveProject,
   } = useProject();
 
-  const [navWidth, setNavWidth] = useState(280);
+  const {
+    layout,
+    mountedPanels,
+    draggingPanelId,
+    setLeftWidth,
+    setRightWidth,
+    setBottomHeight,
+  } = useWorkspaceLayout();
+
   const [forcePixelForColormap, setForcePixelForColormap] = useState(false);
   const [dismissedUpgradeBannerFor, setDismissedUpgradeBannerFor] = useState<string | null>(null);
-  const resizingRef = useRef(false);
+  const [dragAxis, setDragAxis] = useState<'left' | 'right' | 'bottom' | null>(null);
   const jarInputRef = useRef<HTMLInputElement>(null);
+
+  const hasZonePanels = (z: 'left' | 'right' | 'bottom') =>
+    Array.from(mountedPanels).some((id) => layout.panels[id].zone === z);
+
+  const showLeftDock = hasZonePanels('left') || draggingPanelId !== null;
+  const showRightDock = hasZonePanels('right') || draggingPanelId !== null;
+  const showBottomDock = hasZonePanels('bottom') || draggingPanelId !== null;
+
+  const startResizeLeft = (e: React.PointerEvent) => {
+    e.preventDefault();
+    setDragAxis('left');
+    const onMove = (ev: PointerEvent) => setLeftWidth(ev.clientX);
+    const onUp = () => {
+      setDragAxis(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const startResizeRight = (e: React.PointerEvent) => {
+    e.preventDefault();
+    setDragAxis('right');
+    const onMove = (ev: PointerEvent) => setRightWidth(window.innerWidth - ev.clientX);
+    const onUp = () => {
+      setDragAxis(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const startResizeBottom = (e: React.PointerEvent) => {
+    e.preventDefault();
+    setDragAxis('bottom');
+    const startY = e.clientY;
+    const origH = layout.bottomHeight;
+    const onMove = (ev: PointerEvent) => setBottomHeight(origH + (startY - ev.clientY));
+    const onUp = () => {
+      setDragAxis(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   const linkedJar = activeProject?.jarId ? jars.find((j) => j.id === activeProject.jarId) : undefined;
   const newestJarFormat = jars.reduce((max, j) => (j.packFormat > max ? j.packFormat : max), 0);
@@ -49,22 +108,6 @@ export const WorkspaceShell: React.FC = () => {
       activeProject.packFormat < targetCompareFormat &&
       dismissedUpgradeBannerFor !== `${activeProject.id}:${activeProject.packFormat}`
   );
-
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    resizingRef.current = true;
-    const onMove = (ev: PointerEvent) => {
-      if (!resizingRef.current) return;
-      setNavWidth(Math.max(200, Math.min(520, ev.clientX)));
-    };
-    const onUp = () => {
-      resizingRef.current = false;
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
 
   const renderCenterEditor = () => {
     if (batchGradingActive) {
@@ -169,48 +212,100 @@ export const WorkspaceShell: React.FC = () => {
 
       <TopMenuBar />
 
-      <div className="flex-1 min-h-0 flex">
-        <NavigationPane width={navWidth} />
+      {/* Register Asset Explorer as a live dockable panel */}
+      <DockablePanel id="explorer" title="Asset Explorer">
+        <NavigationPane />
+      </DockablePanel>
 
-        {/* Resizable Drag Divider */}
-        <div
-          onPointerDown={startResize}
-          className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-[var(--accent)]/60 transition-colors duration-100 -ml-0.5 z-10"
-        />
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        {showLeftDock && (
+          <>
+            <DockZoneContainer
+              zone="left"
+              style={{ width: hasZonePanels('left') ? layout.leftWidth : 120 }}
+              className="border-r border-[var(--border)]"
+            />
+            {hasZonePanels('left') && (
+              <div
+                onPointerDown={startResizeLeft}
+                data-dragging={dragAxis === 'left'}
+                className="dock-splitter-col"
+              />
+            )}
+          </>
+        )}
 
-        {/* Center Work Area */}
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-canvas)]">
-          {showOutdatedBanner && activeProject && (
-            <div className="px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 bg-[#221d14] border-b border-[#d99b38]/50 text-[11px] text-[#f4f4f5]">
-              <span className="truncate">
-                This pack targets older <span className="font-mono-tech text-[#d99b38]">pack_format {activeProject.packFormat}</span>
-                {linkedJar
-                  ? ` (linked JAR ${linkedJar.versionName} uses fmt ${linkedJar.packFormat}).`
-                  : ` (newer target fmt ${targetCompareFormat} available).`}
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('version-upgrader')}
-                  className="h-5 px-2 bg-[#d99b38] hover:bg-[#e5aa49] text-[#121214] font-semibold text-[10px] rounded-[2px] cursor-pointer"
-                >
-                  Upgrade / Port Version...
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDismissedUpgradeBannerFor(`${activeProject.id}:${activeProject.packFormat}`)
-                  }
-                  className="text-[10px] font-mono-tech text-[#a1a1aa] hover:text-[#f4f4f5] cursor-pointer px-1"
-                >
-                  Dismiss
-                </button>
+        {/* Center Main Column + Bottom Dock */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+          <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-canvas)]">
+            {showOutdatedBanner && activeProject && (
+              <div className="px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 bg-[#221d14] border-b border-[#d99b38]/50 text-[11px] text-[#f4f4f5]">
+                <span className="truncate">
+                  This pack targets older <span className="font-mono-tech text-[#d99b38]">pack_format {activeProject.packFormat}</span>
+                  {linkedJar
+                    ? ` (linked JAR ${linkedJar.versionName} uses fmt ${linkedJar.packFormat}).`
+                    : ` (newer target fmt ${targetCompareFormat} available).`}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('version-upgrader')}
+                    className="h-5 px-2 bg-[#d99b38] hover:bg-[#e5aa49] text-[#121214] font-semibold text-[10px] rounded-[2px] cursor-pointer"
+                  >
+                    Upgrade / Port Version...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDismissedUpgradeBannerFor(`${activeProject.id}:${activeProject.packFormat}`)
+                    }
+                    className="text-[10px] font-mono-tech text-[#a1a1aa] hover:text-[#f4f4f5] cursor-pointer px-1"
+                  >
+                    Dismiss
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
+            {renderCenterEditor()}
+          </main>
+
+          {showBottomDock && (
+            <>
+              {hasZonePanels('bottom') && (
+                <div
+                  onPointerDown={startResizeBottom}
+                  data-dragging={dragAxis === 'bottom'}
+                  className="dock-splitter-row"
+                />
+              )}
+              <DockZoneContainer
+                zone="bottom"
+                style={{ height: hasZonePanels('bottom') ? layout.bottomHeight : 88 }}
+                className="border-t border-[var(--border)]"
+              />
+            </>
           )}
-          {renderCenterEditor()}
-        </main>
+        </div>
+
+        {showRightDock && (
+          <>
+            {hasZonePanels('right') && (
+              <div
+                onPointerDown={startResizeRight}
+                data-dragging={dragAxis === 'right'}
+                className="dock-splitter-col"
+              />
+            )}
+            <DockZoneContainer
+              zone="right"
+              style={{ width: hasZonePanels('right') ? layout.rightWidth : 120 }}
+              className="border-l border-[var(--border)]"
+            />
+          </>
+        )}
       </div>
+
+      <FloatingDockLayer />
 
       <StatusBar />
     </div>

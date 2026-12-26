@@ -179,6 +179,7 @@ interface ProjectContextValue {
   // Project CRUD
   createProject: (config: ProjectConfig, initialPack?: LoadedPackData | null) => Promise<void>;
   openProject: (projectId: string) => Promise<void>;
+  duplicateProject: (projectId: string) => Promise<void>;
   removeProject: (projectId: string) => Promise<void>;
   updateActiveProject: (patch: Partial<ProjectConfig>) => Promise<void>;
   closeToLauncher: () => void;
@@ -490,16 +491,26 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const bridge = getDesktopBridge();
     if (!bridge) return;
     let cancelled = false;
-    void bridge.getEnvironment().then(async (env) => {
-      if (cancelled) return;
-      setAppVersion(env.appVersion || '1.0.0');
-      setNativeMinecraftPath(env.defaultMinecraftPath);
-      setNativeMinecraftExists(env.defaultMinecraftExists);
-      if (env.defaultMinecraftExists) {
-        const found = await bridge.scanVersionJars(env.defaultMinecraftPath);
-        if (!cancelled) setNativeDetectedJars(found);
+    void (async () => {
+      try {
+        void bridge.setSplashStatus?.('Checking .minecraft & sound indexes...');
+        const env = await bridge.getEnvironment();
+        if (cancelled) return;
+        setAppVersion(env.appVersion || '1.0.8');
+        setNativeMinecraftPath(env.defaultMinecraftPath);
+        setNativeMinecraftExists(env.defaultMinecraftExists);
+        if (env.defaultMinecraftExists) {
+          const found = await bridge.scanVersionJars(env.defaultMinecraftPath);
+          if (!cancelled) setNativeDetectedJars(found);
+        }
+        void bridge.setSplashStatus?.('Loading workspace layout & IndexedDB...');
+        await refreshLibrary();
+        if (cancelled) return;
+        void bridge.setSplashStatus?.('Ready');
+      } finally {
+        if (!cancelled) void bridge.notifyAppReady?.();
       }
-    });
+    })();
     return () => {
       cancelled = true;
     };
@@ -865,6 +876,37 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       requestSafeNavigation('open another project', () => loadWorkspaceForProject(proj));
     },
     [projects, loadWorkspaceForProject, requestSafeNavigation]
+  );
+
+  const duplicateProject = useCallback(
+    async (projectId: string) => {
+      const src = projects.find((p) => p.id === projectId);
+      if (!src) return;
+      const now = Date.now();
+      const newId = `proj_${now}_${Math.random().toString(36).slice(2, 6)}`;
+      const cloned: ProjectConfig = {
+        ...src,
+        id: newId,
+        name: `${src.name} (Copy)`,
+        createdAt: now,
+        updatedAt: now,
+        statuses: { ...src.statuses },
+        customPaths: [...src.customPaths],
+        enabledCategories: [...src.enabledCategories],
+      };
+      const srcEdits = await getProjectEdits(src.id);
+      const copiedEdits: StoredBinary[] = srcEdits.map((e) => ({
+        ...e,
+        key: `${newId}::${e.path}`,
+        ownerId: newId,
+        data: e.data.slice(0),
+      }));
+      await putProject(cloned);
+      if (copiedEdits.length > 0) await putProjectEditsBatch(copiedEdits);
+      setProjects((prev) => [cloned, ...prev]);
+      pushToast(`Duplicated "${src.name}".`, 'success');
+    },
+    [projects, pushToast]
   );
 
   const removeProject = useCallback(
@@ -1763,6 +1805,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         dismissToast,
         createProject,
         openProject,
+        duplicateProject,
         removeProject,
         updateActiveProject,
         closeToLauncher,

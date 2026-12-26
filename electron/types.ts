@@ -118,6 +118,8 @@ export interface PackItUpDesktopBridge {
   onPaintFileUpdated: (cb: (payload: PaintUpdatedPayload) => void) => () => void;
   onConfirmClose: (cb: () => void) => () => void;
   respondConfirmClose: (shouldClose: boolean) => Promise<void>;
+  setSplashStatus: (status: string) => Promise<void>;
+  notifyAppReady: () => Promise<void>;
   resolveAssetIndex: (
     minecraftDir: string,
     versionName?: string,

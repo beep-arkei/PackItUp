@@ -332,3 +332,111 @@ input[type="range"].studio-slider:hover::-moz-range-thumb {
     linear-gradient(to right, rgba(0, 0, 0, 0.045) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(0, 0, 0, 0.045) 1px, transparent 1px);
 }
+
+/* Finalized PackItUp Wordmark & Logo Micro-Motion */
+.wordmark-extrude {
+  text-shadow:
+    0 1px 0 #2e2e33,
+    0 2px 0 #1a1a1f,
+    0 3px 0 #09090b;
+}
+
+@keyframes packitup-layer-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+.packitup-logo-float {
+  animation: packitup-layer-float 2.8s steps(3, end) infinite;
+}
+
+@keyframes packitup-pip-blink {
+  0%, 100% {
+    opacity: 1;
+    transform: translateY(0px);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translateY(-1px);
+  }
+}
+.packitup-wordmark-pip {
+  animation: packitup-pip-blink 2.4s steps(2, end) infinite;
+}
+
+/* Dockable workspace 4px hit-target / 1px visible splitters */
+.dock-splitter-col {
+  width: 5px;
+  margin-left: -2px;
+  margin-right: -2px;
+  cursor: col-resize;
+  position: relative;
+  z-index: 25;
+  flex-shrink: 0;
+}
+.dock-splitter-col::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background-color: var(--border);
+  transition: background-color 100ms ease-out;
+}
+.dock-splitter-col:hover::after,
+.dock-splitter-col[data-dragging="true"]::after {
+  background-color: var(--accent);
+}
+
+.dock-splitter-row {
+  height: 5px;
+  margin-top: -2px;
+  margin-bottom: -2px;
+  cursor: row-resize;
+  position: relative;
+  z-index: 25;
+  flex-shrink: 0;
+}
+.dock-splitter-row::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 1px;
+  background-color: var(--border);
+  transition: background-color 100ms ease-out;
+}
+.dock-splitter-row:hover::after,
+.dock-splitter-row[data-dragging="true"]::after {
+  background-color: var(--accent);
+}
+
+/* Scroll-triggered staggered reveals (transform + opacity only) */
+.reveal-up {
+  opacity: 0;
+  transform: translateY(12px);
+  transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 350ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+.reveal-up[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .packitup-logo-float,
+  .packitup-wordmark-pip {
+    animation: none !important;
+  }
+  .reveal-up {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}

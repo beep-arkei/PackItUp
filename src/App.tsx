@@ -1,5 +1,6 @@
 import React from 'react';
 import { ProjectProvider, useProject } from './state/ProjectContext';
+import { WorkspaceLayoutProvider } from './state/WorkspaceLayoutContext';
 import { WebLandingPage } from './components/home/WebLandingPage';
 import { DesktopHomeHub } from './components/home/DesktopHomeHub';
 import { LauncherScreen } from './components/launcher/LauncherScreen';
@@ -91,7 +92,9 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ProjectProvider>
-        <AppContent />
+        <WorkspaceLayoutProvider>
+          <AppContent />
+        </WorkspaceLayoutProvider>
       </ProjectProvider>
     </ErrorBoundary>
   );

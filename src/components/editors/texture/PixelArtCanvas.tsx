@@ -29,6 +29,7 @@ import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon, type PixelIconName } from '../../ui/PixelIcon';
 import { PrecisionSlider } from '../../ui/PrecisionSlider';
 import { ContextMenu, type ContextMenuItem } from '../../ui/ContextMenu';
+import { DockablePanel } from '../../workspace/DockablePanel';
 
 export type DrawTool =
   | 'marquee'
@@ -2129,9 +2130,8 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
         </div>
       </div>
 
-      {/* Right Inspector: Color + Layers */}
-      <aside className="w-[248px] shrink-0 h-full overflow-auto bg-[var(--bg-panel)] border-l border-[var(--border)] flex flex-col divide-y divide-[var(--border)]">
-        {/* Color Wheel + Primary / Secondary Slots */}
+      {/* Dockable Color & Layers Inspector Panels */}
+      <DockablePanel id="color" title="Color">
         <div className="p-3 flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <span className="inspector-heading">Color</span>
@@ -2249,8 +2249,10 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
             </div>
           )}
         </div>
+      </DockablePanel>
 
-        {/* Upgraded Layer Stack */}
+      {/* Upgraded Layer Stack */}
+      <DockablePanel id="layers" title="Layers">
         <div className="p-3 flex flex-col gap-2 flex-1 min-h-0">
           <div className="flex items-center justify-between">
             <span className="inspector-heading">Layers</span>
@@ -2282,7 +2284,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
                 min={0}
                 max={100}
                 unit="%"
-                labelWidth="w-12"
+                labelWidth="w-14"
                 onChange={(val) =>
                   setLayers((prev) =>
                     prev.map((l) => (l.id === activeLayer.id ? { ...l, opacity: val } : l))
@@ -2404,7 +2406,7 @@ export const PixelArtCanvas = forwardRef<PixelArtCanvasHandle, PixelArtCanvasPro
             })}
           </div>
         </div>
-      </aside>
+      </DockablePanel>
 
       {ctxMenu && (
         <ContextMenu x={ctxMenu.x} y={ctxMenu.y} items={ctxMenu.items} onClose={() => setCtxMenu(null)} />

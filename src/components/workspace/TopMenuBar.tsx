@@ -5,7 +5,9 @@ import { loadResourcePackZip } from '../../core/jarLoader';
 import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
 import { HUD_GUI_STUDIO_PATH } from '../../core/hudGui';
 import { PAINTING_STUDIO_PATH } from '../../core/paintings';
+import { PackItUpLogo } from '../ui/PackItUpLogo';
 import { UpdateTopBarPill } from '../ui/UpdateControls';
+import { useWorkspaceLayout } from '../../state/WorkspaceLayoutContext';
 
 interface MenuItem {
   label?: string;
@@ -52,6 +54,8 @@ export const TopMenuBar: React.FC = () => {
     activePath,
     setActivePath,
   } = useProject();
+
+  const { applyPreset, resetLayout } = useWorkspaceLayout();
 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [pushMenuOpen, setPushMenuOpen] = useState(false);
@@ -154,6 +158,11 @@ export const TopMenuBar: React.FC = () => {
         checked: preferences.showStatusHighlights,
         action: () => updatePreferences({ showStatusHighlights: !preferences.showStatusHighlights }),
       },
+      { divider: true },
+      { label: 'Layout: Default Studio', action: () => applyPreset('default') },
+      { label: 'Layout: Wide Canvas', action: () => applyPreset('wide-canvas') },
+      { label: 'Layout: 3D Focus', action: () => applyPreset('3d-focus') },
+      { label: 'Reset Layout to Default', action: resetLayout },
     ],
     Project: [
       { label: 'Edit pack.mcmeta', action: () => setActivePath('pack.mcmeta'), disabled: !activeProject },
@@ -257,8 +266,10 @@ export const TopMenuBar: React.FC = () => {
 
       {/* Left Menus */}
       <div className="app-no-drag flex items-center gap-0.5">
-        <span className="px-2 text-[11px] font-semibold text-[var(--accent)] tracking-tight">
-          PackItUp
+        <span className="px-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--accent)] tracking-tight">
+          <PackItUpLogo size={16} />
+          <span className="text-[var(--text-primary)]">PackIt</span>
+          <span>Up</span>
         </span>
         {Object.entries(menus).map(([menuName, items]) => (
           <div key={menuName} className="relative">

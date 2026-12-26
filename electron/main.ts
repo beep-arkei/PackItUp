@@ -64,7 +64,94 @@ async function cleanupPaintSession(sessionId: string): Promise<void> {
 const isDev = process.argv.includes('--dev') || process.env.PACKITUP_DEV === '1';
 
 let mainWindow: BrowserWindow | null = null;
+let splashWindow: BrowserWindow | null = null;
 let allowWindowClose = false;
+let splashStartTime = 0;
+let mainReadyToShow = false;
+let rendererAppReady = false;
+let splashDismissed = false;
+let splashFailsafeTimer: NodeJS.Timeout | null = null;
+
+function dismissSplashAndShowMain(): void {
+  if (splashDismissed) return;
+  splashDismissed = true;
+  if (splashFailsafeTimer) {
+    clearTimeout(splashFailsafeTimer);
+    splashFailsafeTimer = null;
+  }
+
+  const elapsed = Date.now() - splashStartTime;
+  const waitMs = Math.max(0, 350 - elapsed);
+
+  setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      void splashWindow.webContents
+        .executeJavaScript('document.body.classList.add("fade-out")')
+        .catch(() => {});
+      const ref = splashWindow;
+      splashWindow = null;
+      setTimeout(() => {
+        if (!ref.isDestroyed()) ref.destroy();
+      }, 210);
+    }
+  }, waitMs);
+}
+
+function maybeDismissSplash(): void {
+  if (mainReadyToShow && rendererAppReady) {
+    dismissSplashAndShowMain();
+  }
+}
+
+function createSplashWindow(): void {
+  splashStartTime = Date.now();
+  splashDismissed = false;
+  mainReadyToShow = false;
+  rendererAppReady = false;
+
+  const splashPath = path.join(__dirname, 'splash.html');
+  if (!existsSync(splashPath)) return;
+
+  const iconPath = path.join(__dirname, '../build/icon.ico');
+  splashWindow = new BrowserWindow({
+    width: 400,
+    height: 250,
+    frame: false,
+    resizable: false,
+    movable: false,
+    center: true,
+    backgroundColor: '#121214',
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  splashWindow.webContents.once('did-finish-load', () => {
+    if (!splashWindow || splashWindow.isDestroyed()) return;
+    const ver = JSON.stringify(`v${app.getVersion()}`);
+    void splashWindow.webContents
+      .executeJavaScript(
+        `var el = document.getElementById('splash-version'); if (el) el.textContent = ${ver};`
+      )
+      .catch(() => {});
+  });
+
+  void splashWindow.loadFile(splashPath);
+
+  // Failsafe so the main window always reveals even if renderer errors during boot
+  splashFailsafeTimer = setTimeout(() => {
+    dismissSplashAndShowMain();
+  }, 5000);
+}
 
 function getDefaultMinecraftDir(): string {
   if (process.platform === 'win32') {
@@ -99,17 +186,22 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false,
     },
-    show: true,
+    show: false,
   });
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
-    mainWindow?.focus();
+    mainReadyToShow = true;
+    if (!splashWindow) {
+      mainWindow?.show();
+      mainWindow?.focus();
+    } else {
+      maybeDismissSplash();
+    }
   });
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
     console.error('[PackItUp] did-fail-load:', errorCode, errorDescription);
-    mainWindow?.show();
+    dismissSplashAndShowMain();
   });
 
   // Open external links in OS default browser
@@ -583,6 +675,21 @@ function registerIpcHandlers(): void {
     allowWindowClose = true;
     mainWindow.close();
   });
+
+  ipcMain.handle('packitup:splash-status', (_evt, status: string) => {
+    if (!splashWindow || splashWindow.isDestroyed()) return;
+    const safe = JSON.stringify(String(status || '').slice(0, 80));
+    void splashWindow.webContents
+      .executeJavaScript(
+        `var el = document.getElementById('splash-status'); if (el) el.textContent = ${safe};`
+      )
+      .catch(() => {});
+  });
+
+  ipcMain.handle('packitup:app-ready', () => {
+    rendererAppReady = true;
+    maybeDismissSplash();
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -607,6 +714,7 @@ if (!gotLock) {
     });
 
     registerIpcHandlers();
+    createSplashWindow();
     createWindow();
 
     appUpdater = new PackItUpUpdater((status) => {

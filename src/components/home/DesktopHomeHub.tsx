@@ -1,10 +1,13 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
 import { loadResourcePackZip } from '../../core/jarLoader';
-import { BrandEmblem } from '../ui/BrandEmblem';
+import { PackItUpLogo } from '../ui/PackItUpLogo';
+import { PackItUpWordmark } from '../ui/PackItUpWordmark';
 import { PixelIcon } from '../ui/PixelIcon';
 import { ToolButton } from '../ui/ToolButton';
 import { UpdateTopBarPill } from '../ui/UpdateControls';
+import { ContextMenu } from '../ui/ContextMenu';
+import type { ProjectConfig } from '../../core/types';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -25,8 +28,10 @@ function formatRelativeDate(ts: number): string {
 export const DesktopHomeHub: React.FC = () => {
   const {
     appVersion,
+    updaterStatus,
     jars,
     projects,
+    soundIndexSummary,
     nativeMinecraftPath,
     nativeMinecraftExists,
     nativeDetectedJars,
@@ -39,6 +44,7 @@ export const DesktopHomeHub: React.FC = () => {
     openResourcePacksInExplorer,
     openExternalPackAsProject,
     openProject,
+    duplicateProject,
     removeProject,
     setActiveModal,
     openHelpCenter,
@@ -47,6 +53,9 @@ export const DesktopHomeHub: React.FC = () => {
 
   const jarInputRef = useRef<HTMLInputElement>(null);
   const zipInputRef = useRef<HTMLInputElement>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; project: ProjectConfig } | null>(null);
+
+  const buildLabel = updaterStatus?.buildType === 'portable' ? 'Portable' : 'Installer';
 
   const handleZipImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -60,8 +69,20 @@ export const DesktopHomeHub: React.FC = () => {
     }
   };
 
+  const handleUpgradeAction = async () => {
+    if (projects.length === 0) {
+      pushToast('Create or open a project first to run Version Upgrader.', 'info');
+      return;
+    }
+    await openProject(projects[0].id);
+    setActiveModal('version-upgrader');
+  };
+
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] select-none">
+    <div
+      className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] select-none"
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <input
         ref={jarInputRef}
         type="file"
@@ -83,21 +104,41 @@ export const DesktopHomeHub: React.FC = () => {
 
       {/* Integrated 28px Native Windows Titlebar */}
       <header className="app-drag h-7 shrink-0 pl-3 pr-[144px] flex items-center justify-between bg-[var(--bg-app)] border-b border-[var(--border)]">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <BrandEmblem size={16} />
-          <span className="text-xs font-semibold tracking-tight text-[var(--text-primary)]">
+        <div className="flex items-center gap-2 min-w-0">
+          <PackItUpLogo size={16} />
+          <span className="text-[11px] font-semibold tracking-tight text-[var(--text-primary)]">
             PackItUp
           </span>
           <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
-            v{appVersion}
+            v{appVersion} · {buildLabel}
           </span>
         </div>
 
-        {/* Live .minecraft Connection Pill + Desktop Updater Pill */}
         <div className="app-no-drag flex items-center gap-1.5 min-w-0">
           <UpdateTopBarPill />
+          {nativeMinecraftExists && (
+            <ToolButton size="xs" variant="ghost" onClick={() => void openResourcePacksInExplorer()}>
+              Open Packs
+            </ToolButton>
+          )}
+        </div>
+      </header>
+
+      {/* Brand Banner & Live .minecraft Environment Pill */}
+      <div className="px-6 py-4 shrink-0 bg-[#141417] bg-pixel-grid border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <PackItUpLogo size={40} animated />
+          <div className="flex flex-col gap-1">
+            <PackItUpWordmark size="md" />
+            <div className="font-mono-tech text-[10px] text-[#71717a]">
+              Native Windows Studio · v{appVersion} · {buildLabel}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           <div
-            className="h-5 px-2 flex items-center gap-1.5 bg-[var(--bg-elevated)] border border-[var(--border)] rounded-[2px] font-mono-tech text-[10px] max-w-[360px]"
+            className="h-7 px-2.5 flex items-center gap-2 bg-[#18181b] border border-[#2e2e33] rounded-[2px] font-mono-tech text-[10px] max-w-[440px]"
             title={nativeMinecraftPath ?? 'Not connected'}
           >
             <span
@@ -108,76 +149,86 @@ export const DesktopHomeHub: React.FC = () => {
                   : 'var(--warning)',
               }}
             />
-            <span className="truncate text-[var(--text-secondary)]">
+            <span className="truncate text-[#d4d4d8]">
               {nativeMinecraftExists ? nativeMinecraftPath : '.minecraft not detected'}
             </span>
-            <span className="text-[var(--text-muted)] shrink-0">
+            <span className="text-[#71717a] shrink-0">
               · {nativeDetectedJars.length} JAR{nativeDetectedJars.length === 1 ? '' : 's'}
             </span>
+            <span className="text-[#3ea66b] shrink-0">
+              · {soundIndexSummary ? `${soundIndexSummary.entries.length} Sounds` : 'Sounds on open'}
+            </span>
           </div>
-          <ToolButton size="xs" variant="ghost" onClick={() => void browseNativeMinecraftDir()}>
+          <ToolButton size="xs" onClick={() => void browseNativeMinecraftDir()}>
             Change Path
           </ToolButton>
-          {nativeMinecraftExists && (
-            <ToolButton size="xs" variant="ghost" onClick={() => void openResourcePacksInExplorer()}>
-              Open Packs
-            </ToolButton>
-          )}
         </div>
-      </header>
+      </div>
 
-      {/* Primary Action Strip */}
-      <div className="px-5 py-4 shrink-0 bg-[var(--bg-panel)] border-b border-[var(--border)] flex flex-wrap items-center gap-3">
+      {/* Primary 5-Tile Action Strip */}
+      <div className="px-6 py-3 shrink-0 bg-[var(--bg-panel)] border-b border-[var(--border)] flex flex-wrap items-center gap-2.5">
         <button
           type="button"
           onClick={() => setActiveModal('new-wizard')}
-          className="h-12 px-5 flex items-center gap-3 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] border border-[var(--accent)] rounded-[2px] btn-bevel cursor-pointer"
+          className="h-11 px-4 flex items-center gap-2.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] border border-[var(--accent)] rounded-[2px] btn-bevel cursor-pointer"
         >
-          <PixelIcon name="plus" size={20} />
+          <PixelIcon name="plus" size={16} />
           <div className="text-left">
             <div className="text-xs font-semibold leading-tight">New Resource Pack</div>
-            <div className="font-mono-tech text-[10px] opacity-80">3-step wizard</div>
+            <div className="font-mono-tech text-[9px] opacity-80">3-step wizard</div>
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => void openPackItUpNative()}
-          className="h-12 px-5 flex items-center gap-3 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] rounded-[2px] btn-bevel cursor-pointer"
+          className="h-11 px-4 flex items-center gap-2.5 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] rounded-[2px] btn-bevel cursor-pointer"
         >
-          <PixelIcon name="folder-open" size={20} className="text-[var(--accent)]" />
+          <PixelIcon name="folder-open" size={16} className="text-[var(--accent)]" />
           <div className="text-left">
-            <div className="text-xs font-semibold leading-tight">Open .packitup Project</div>
-            <div className="font-mono-tech text-[10px] text-[var(--text-muted)]">Native dialog</div>
+            <div className="text-xs font-semibold leading-tight">Open .packitup</div>
+            <div className="font-mono-tech text-[9px] text-[var(--text-muted)]">Delta project</div>
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => zipInputRef.current?.click()}
-          className="h-12 px-5 flex items-center gap-3 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] rounded-[2px] btn-bevel cursor-pointer"
+          className="h-11 px-4 flex items-center gap-2.5 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] rounded-[2px] btn-bevel cursor-pointer"
         >
-          <PixelIcon name="upload" size={20} className="text-[var(--text-secondary)]" />
+          <PixelIcon name="upload" size={16} className="text-[var(--text-secondary)]" />
           <div className="text-left">
-            <div className="text-xs font-semibold leading-tight">Import Existing Pack</div>
-            <div className="font-mono-tech text-[10px] text-[var(--text-muted)]">.zip archive</div>
+            <div className="text-xs font-semibold leading-tight">Import Pack</div>
+            <div className="font-mono-tech text-[9px] text-[var(--text-muted)]">.zip archive</div>
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveModal('pack-merger')}
-          className="h-12 px-5 flex items-center gap-3 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] rounded-[2px] btn-bevel cursor-pointer"
+          className="h-11 px-4 flex items-center gap-2.5 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] rounded-[2px] btn-bevel cursor-pointer"
         >
-          <PixelIcon name="merge" size={20} className="text-[var(--accent)]" />
+          <PixelIcon name="merge" size={16} className="text-[var(--accent)]" />
           <div className="text-left">
-            <div className="text-xs font-semibold leading-tight">Merge Resource Packs</div>
-            <div className="font-mono-tech text-[10px] text-[var(--text-muted)]">Stack combiner</div>
+            <div className="text-xs font-semibold leading-tight">Merge Packs</div>
+            <div className="font-mono-tech text-[9px] text-[var(--text-muted)]">Stack combiner</div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleUpgradeAction()}
+          className="h-11 px-4 flex items-center gap-2.5 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] rounded-[2px] btn-bevel cursor-pointer"
+        >
+          <PixelIcon name="refresh" size={16} className="text-[#3ea66b]" />
+          <div className="text-left">
+            <div className="text-xs font-semibold leading-tight">Upgrade / Port</div>
+            <div className="font-mono-tech text-[9px] text-[var(--text-muted)]">Dry-run migrate</div>
           </div>
         </button>
 
         {jarLoadProgress && (
-          <div className="ml-auto w-[260px] p-2 bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]">
+          <div className="ml-auto w-[240px] p-2 bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px]">
             <div className="flex items-center justify-between text-[10px] font-mono-tech">
               <span className="text-[var(--accent)]">
                 {jarLoadProgress.phase === 'complete' ? 'CACHED' : 'EXTRACTING'}
@@ -200,12 +251,12 @@ export const DesktopHomeHub: React.FC = () => {
 
       {/* Main Split Hub */}
       <div className="flex-1 min-h-0 flex">
-        {/* Left/Center: Recent Projects Grid */}
+        {/* Recent Projects Grid */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-canvas)] bg-pixel-grid border-r border-[var(--border)]">
           <div className="h-9 px-5 shrink-0 flex items-center justify-between bg-[var(--bg-panel)] border-b border-[var(--border)]">
             <span className="inspector-heading">Recent Projects</span>
-            <span className="font-mono-tech text-[11px] text-[var(--text-muted)]">
-              {projects.length}
+            <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
+              Right-click project for actions · {projects.length}
             </span>
           </div>
 
@@ -233,6 +284,11 @@ export const DesktopHomeHub: React.FC = () => {
                     <div
                       key={p.id}
                       onClick={() => void openProject(p.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setCtxMenu({ x: e.clientX, y: e.clientY, project: p });
+                      }}
                       className="p-3.5 bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--accent)] rounded-[2px] cursor-pointer flex gap-3 transition-colors duration-100"
                     >
                       <div className="w-12 h-12 shrink-0 bg-[var(--bg-canvas)] border border-[var(--border)] flex items-center justify-center overflow-hidden">
@@ -299,7 +355,7 @@ export const DesktopHomeHub: React.FC = () => {
           </div>
         </main>
 
-        {/* Right Panel: Detected & Cached Minecraft Versions */}
+        {/* Right Rail: Cached Sources, Detected JARs & Quick Guides */}
         <aside className="w-[320px] shrink-0 h-full flex flex-col bg-[var(--bg-panel)]">
           {/* Cached Vanilla JARs */}
           <div className="flex-1 min-h-0 flex flex-col border-b border-[var(--border)]">
@@ -318,7 +374,7 @@ export const DesktopHomeHub: React.FC = () => {
                 jars.map((jar) => (
                   <div
                     key={jar.id}
-                    className="px-4 py-2.5 flex items-center justify-between gap-2"
+                    className="px-4 py-2 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
@@ -348,7 +404,7 @@ export const DesktopHomeHub: React.FC = () => {
           </div>
 
           {/* Detected Local .jar Files */}
-          <div className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 flex flex-col border-b border-[var(--border)]">
             <div className="h-9 px-4 shrink-0 flex items-center justify-between border-b border-[var(--border)]">
               <span className="inspector-heading">Detected .minecraft JARs</span>
               <ToolButton size="xs" variant="ghost" onClick={() => jarInputRef.current?.click()}>
@@ -374,15 +430,31 @@ export const DesktopHomeHub: React.FC = () => {
                         {formatBytes(jar.sizeBytes)}
                       </div>
                     </div>
-                    <ToolButton
-                      size="xs"
-                      onClick={() => void importNativeJar(jar)}
-                    >
+                    <ToolButton size="xs" onClick={() => void importNativeJar(jar)}>
                       Extract
                     </ToolButton>
                   </div>
                 ))
               )}
+            </div>
+          </div>
+
+          {/* Studio Quick-Links */}
+          <div className="p-3 shrink-0 flex flex-col gap-1.5 bg-[#141417]">
+            <span className="inspector-heading px-1">Quick Guides</span>
+            <div className="grid grid-cols-1 gap-1">
+              <ToolButton size="xs" variant="ghost" onClick={() => openHelpCenter('live-reload')} className="justify-start">
+                <PixelIcon name="refresh" size={16} />
+                Live Reload Setup (F3 + T)
+              </ToolButton>
+              <ToolButton size="xs" variant="ghost" onClick={() => openHelpCenter('editors')} className="justify-start">
+                <PixelIcon name="sparkles" size={16} />
+                Editor &amp; Quick Tweaks Guides
+              </ToolButton>
+              <ToolButton size="xs" variant="ghost" onClick={() => openHelpCenter('shortcuts')} className="justify-start">
+                <PixelIcon name="code" size={16} />
+                Keyboard Shortcuts Reference
+              </ToolButton>
             </div>
           </div>
         </aside>
@@ -392,10 +464,13 @@ export const DesktopHomeHub: React.FC = () => {
       <div className="h-8 px-4 shrink-0 flex items-center justify-between bg-[var(--bg-panel)] border-t border-[var(--border)]">
         <div className="flex items-center gap-1">
           <ToolButton variant="ghost" size="xs" onClick={() => openHelpCenter('quick-start')}>
-            Help &amp; Guides
+            Help Center (F1)
           </ToolButton>
           <ToolButton variant="ghost" size="xs" onClick={() => openHelpCenter('shortcuts')}>
-            Shortcuts
+            Keyboard Shortcuts
+          </ToolButton>
+          <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('preferences')}>
+            Preferences &amp; Updates
           </ToolButton>
           <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('preferences')}>
             Theme
@@ -417,15 +492,52 @@ export const DesktopHomeHub: React.FC = () => {
         <div className="flex items-center gap-3">
           <span>JARS: {jars.length}</span>
           <span>PROJECTS: {projects.length}</span>
+          <span>SOUNDS: {soundIndexSummary ? soundIndexSummary.entries.length : 'AUTO'}</span>
         </div>
-        <div className="flex items-center gap-2">
-          <span
-            className="inline-block w-1.5 h-1.5 rounded-[1px]"
-            style={{ backgroundColor: 'var(--status-completed)' }}
-          />
-          <span>Native Windows Mode</span>
-        </div>
+        <span className="flex items-center gap-1.5 text-[var(--status-completed)]">
+          <span className="w-1.5 h-1.5 bg-[var(--status-completed)]" />
+          Native Windows Mode
+        </span>
       </footer>
+
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          onClose={() => setCtxMenu(null)}
+          items={[
+            {
+              label: 'Open Project',
+              icon: 'folder-open',
+              action: () => void openProject(ctxMenu.project.id),
+            },
+            {
+              label: 'Upgrade Version...',
+              icon: 'refresh',
+              action: () => {
+                void openProject(ctxMenu.project.id).then(() => setActiveModal('version-upgrader'));
+              },
+            },
+            {
+              label: 'Duplicate Project',
+              icon: 'copy',
+              action: () => void duplicateProject(ctxMenu.project.id),
+            },
+            {
+              label: 'Reveal resourcepacks Folder',
+              icon: 'folder',
+              action: () => void openResourcePacksInExplorer(),
+            },
+            { divider: true },
+            {
+              label: 'Remove Project',
+              icon: 'trash',
+              danger: true,
+              action: () => void removeProject(ctxMenu.project.id),
+            },
+          ]}
+        />
+      )}
     </div>
   );
 };

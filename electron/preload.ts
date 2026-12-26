@@ -49,6 +49,10 @@ const bridge: PackItUpDesktopBridge = {
   },
   respondConfirmClose: (shouldClose: boolean) =>
     ipcRenderer.invoke('packitup:confirm-close-response', shouldClose),
+  setSplashStatus: (status: string) =>
+    ipcRenderer.invoke('packitup:splash-status', status),
+  notifyAppReady: () =>
+    ipcRenderer.invoke('packitup:app-ready'),
   resolveAssetIndex: (minecraftDir: string, versionName?: string, explicitIndexId?: string) =>
     ipcRenderer.invoke('packitup:resolve-asset-index', minecraftDir, versionName, explicitIndexId),
   readAssetObject: (minecraftDir: string, hash: string) =>

@@ -237,7 +237,7 @@ export const Texture3DPreview: React.FC<Texture3DPreviewProps> = ({
   }, [lightAngle]);
 
   return (
-    <div className="h-[245px] shrink-0 flex bg-[var(--bg-panel)] border-t border-[var(--border)]">
+    <div className="flex-1 h-full min-h-[140px] flex bg-[var(--bg-panel)]">
       <div
         ref={mountRef}
         onPointerDown={(e) => {

@@ -409,7 +409,7 @@ export const Equipment3DPreview: React.FC<Equipment3DPreviewProps> = ({
   };
 
   return (
-    <div className="h-[290px] shrink-0 flex bg-[var(--bg-panel)] border-t border-[var(--border)]">
+    <div className="flex-1 h-full min-h-[140px] flex bg-[var(--bg-panel)]">
       {/* Left 3D Equipment Viewport */}
       <div className="relative flex-1 min-w-0 bg-[#0e0e10]">
         <div

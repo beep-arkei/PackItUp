@@ -63,7 +63,7 @@ function buildFolderTree(assets: AssetEntry[]): FolderNode {
   return root;
 }
 
-export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
+export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
   const {
     activeProject,
     assets,
@@ -504,8 +504,8 @@ export const NavigationPane: React.FC<{ width: number }> = ({ width }) => {
   return (
     <aside
       onContextMenu={(e) => e.preventDefault()}
-      className="shrink-0 h-full flex flex-col bg-[var(--bg-panel)] border-r border-[var(--border)] min-h-0"
-      style={{ width }}
+      className="shrink-0 w-full h-full flex flex-col bg-[var(--bg-panel)] min-h-0"
+      style={width ? { width } : undefined}
     >
       {/* 6 View Modes Strip */}
       <div className="h-8 px-1.5 shrink-0 flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-app)]">

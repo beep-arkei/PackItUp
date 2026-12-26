@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync } from 'node:fs';
 
 mkdirSync('dist-electron', { recursive: true });
 
@@ -26,4 +26,5 @@ await Promise.all([
   }),
 ]);
 
-console.log('Compiled electron/main.ts and electron/preload.ts to dist-electron/');
+copyFileSync('electron/splash.html', 'dist-electron/splash.html');
+console.log('Compiled electron/main.ts, electron/preload.ts, and copied splash.html to dist-electron/');

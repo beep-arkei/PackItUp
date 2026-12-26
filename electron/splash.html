@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>PackItUp</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html, body {
+        width: 400px;
+        height: 250px;
+        overflow: hidden;
+        background: #121214;
+        color: #f4f4f5;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        user-select: none;
+        transition: opacity 200ms ease-out;
+      }
+      body.fade-out {
+        opacity: 0;
+      }
+      .frame {
+        width: 100%;
+        height: 100%;
+        border: 1px solid #2e2e33;
+        background: #121214;
+        background-image:
+          linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px);
+        background-size: 16px 16px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 20px;
+      }
+      .logo-wrap {
+        width: 64px;
+        height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      @keyframes layer-float {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-1.5px); }
+      }
+      .logo-lid {
+        animation: layer-float 1.8s steps(3, end) infinite;
+      }
+      .wordmark {
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: -0.035em;
+        line-height: 1;
+        text-shadow: 0 1px 0 #2e2e33, 0 2px 0 #1a1a1f, 0 3px 0 #09090b;
+      }
+      .wordmark .pack { color: #f4f4f5; }
+      .wordmark .it { color: #d4d4d8; }
+      .wordmark .up { color: #d99b38; }
+      .version {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10px;
+        color: #71717a;
+        padding: 1px 6px;
+        background: #18181b;
+        border: 1px solid #2e2e33;
+      }
+      /* Custom stepped 8-cell pixel-matrix throbber */
+      .throbber {
+        display: flex;
+        gap: 3px;
+        padding: 3px;
+        background: #18181b;
+        border: 1px solid #2e2e33;
+      }
+      .cell {
+        width: 12px;
+        height: 6px;
+        background: #222226;
+      }
+      @keyframes voxel-wave {
+        0%, 100% { background: #222226; }
+        25% { background: #d99b38; }
+        45% { background: #f0c36d; }
+        65% { background: #9a681b; }
+      }
+      .cell { animation: voxel-wave 1.2s steps(1, end) infinite; }
+      .cell:nth-child(1) { animation-delay: 0.00s; }
+      .cell:nth-child(2) { animation-delay: 0.12s; }
+      .cell:nth-child(3) { animation-delay: 0.24s; }
+      .cell:nth-child(4) { animation-delay: 0.36s; }
+      .cell:nth-child(5) { animation-delay: 0.48s; }
+      .cell:nth-child(6) { animation-delay: 0.60s; }
+      .cell:nth-child(7) { animation-delay: 0.72s; }
+      .cell:nth-child(8) { animation-delay: 0.84s; }
+      .status {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10px;
+        color: #a1a1aa;
+        min-height: 14px;
+        text-align: center;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .logo-lid, .cell { animation: none !important; }
+        .cell:nth-child(3), .cell:nth-child(4), .cell:nth-child(5) { background: #d99b38; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="frame">
+      <div class="logo-wrap">
+        <svg width="64" height="64" viewBox="0 0 32 32" shape-rendering="crispEdges" aria-hidden="true">
+          <rect x="0" y="0" width="32" height="32" fill="#2e2e33"/>
+          <rect x="0" y="0" width="31" height="1" fill="#3f3f46"/>
+          <rect x="0" y="0" width="1" height="31" fill="#3f3f46"/>
+          <rect x="1" y="1" width="30" height="30" fill="#18181b"/>
+          <rect x="2" y="2" width="28" height="28" fill="#141417"/>
+          <polygon points="6,14 16,19 16,27 6,22" fill="#d99b38"/>
+          <polygon points="6,14 16,19 16,21 6,16" fill="#e2ab4f"/>
+          <rect x="8" y="18" width="2" height="5" fill="#b87e22"/>
+          <rect x="12" y="20" width="2" height="5" fill="#b87e22"/>
+          <polygon points="26,14 16,19 16,27 26,22" fill="#9a681b"/>
+          <polygon points="26,14 16,19 16,21 26,16" fill="#b27920"/>
+          <rect x="18" y="20" width="2" height="5" fill="#7c5112"/>
+          <rect x="22" y="18" width="2" height="5" fill="#7c5112"/>
+          <polygon points="6,14 16,9 26,14 16,19" fill="#0e0e10"/>
+          <g class="logo-lid">
+            <polygon points="6,10 16,15 16,17 6,12" fill="#d99b38"/>
+            <polygon points="26,10 16,15 16,17 26,12" fill="#9a681b"/>
+            <polygon points="6,10 16,5 26,10 16,15" fill="#f0c36d"/>
+            <polygon points="8,10 16,6 24,10 16,14" fill="#e8b65c"/>
+            <rect x="15" y="8" width="2" height="2" fill="#18181b"/>
+            <rect x="13" y="9" width="2" height="1" fill="#18181b"/>
+            <rect x="17" y="9" width="2" height="1" fill="#18181b"/>
+            <rect x="15" y="10" width="2" height="2" fill="#18181b"/>
+            <rect x="15" y="5" width="2" height="1" fill="#fae0a5"/>
+          </g>
+          <rect x="15" y="19" width="1" height="8" fill="#e8b65c" opacity="0.55"/>
+        </svg>
+      </div>
+      <div class="wordmark">
+        <span class="pack">Pack</span><span class="it">It</span><span class="up">Up</span>
+      </div>
+      <div id="splash-version" class="version">v1.0.8</div>
+      <div class="throbber" aria-hidden="true">
+        <div class="cell"></div><div class="cell"></div><div class="cell"></div><div class="cell"></div>
+        <div class="cell"></div><div class="cell"></div><div class="cell"></div><div class="cell"></div>
+      </div>
+      <div id="splash-status" class="status">Initializing PackItUp Studio...</div>
+    </div>
+  </body>
+</html>
