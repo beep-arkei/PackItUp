@@ -178,3 +178,49 @@ export function cleanReleaseNotes(raw: unknown): string | null {
   const cleaned = htmlToPlainMarkdown(combined);
   return cleaned.length > 0 ? cleaned : null;
 }
+
+export interface LatestYmlMeta {
+  version: string;
+  path: string;
+  size: number | null;
+}
+
+/**
+ * Safely parses `electron-builder`'s `latest.yml` metadata without external YAML dependencies.
+ */
+export function parseLatestYml(raw: string | null | undefined): LatestYmlMeta | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  let version = '';
+  let filePath = '';
+  let firstUrl = '';
+  let size: number | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (!version) {
+      const m = trimmed.match(/^version:\s*['"]?([^'"\s]+)['"]?$/i);
+      if (m) version = m[1].trim();
+    }
+    if (!filePath) {
+      const m = trimmed.match(/^path:\s*['"]?([^'"]+?)['"]?$/i);
+      if (m) filePath = m[1].trim();
+    }
+    if (!firstUrl) {
+      const m = trimmed.match(/^-\s*url:\s*['"]?([^'"]+?)['"]?$/i);
+      if (m) firstUrl = m[1].trim();
+    }
+    if (size === null) {
+      const m = trimmed.match(/^size:\s*(\d+)$/i);
+      if (m) {
+        const parsed = Number(m[1]);
+        if (Number.isFinite(parsed) && parsed > 0) size = parsed;
+      }
+    }
+  }
+
+  const chosenPath = filePath || firstUrl;
+  if (!version || !parseSemver(version) || !chosenPath) return null;
+  return { version: version.replace(/^v/i, ''), path: chosenPath, size };
+}

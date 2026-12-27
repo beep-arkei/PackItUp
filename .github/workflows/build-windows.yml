@@ -78,25 +78,6 @@ jobs:
           git tag -f latest HEAD
           git push origin -f refs/tags/latest
 
-      - name: Prune Stale Assets on Latest Release
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
-        run: |
-          $headers = @{
-            Authorization = "Bearer $env:GH_TOKEN"
-            Accept = "application/vnd.github+json"
-          }
-          try {
-            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/latest" -Headers $headers
-            foreach ($asset in $rel.assets) {
-              Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/${{ github.repository }}/releases/assets/$($asset.id)" -Headers $headers | Out-Null
-            }
-          } catch {
-            Write-Host "No existing latest release assets to prune."
-          }
-
       - name: Generate Release Changelog (main)
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         shell: pwsh
@@ -120,3 +101,34 @@ jobs:
             release/PackItUp-Setup-*.exe
             release/PackItUp-Setup-*.exe.blockmap
             release/PackItUp-Portable-*.exe
+
+      - name: Prune Stale Assets on Latest Release (after upload for zero downtime)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw -Path package.json | ConvertFrom-Json
+          $ver = $pkg.version
+          $keep = @(
+            'latest.yml',
+            "PackItUp-Setup-$ver.exe",
+            "PackItUp-Setup-$ver.exe.blockmap",
+            "PackItUp-Portable-$ver.exe"
+          )
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = "application/vnd.github+json"
+          }
+          try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/latest" -Headers $headers
+            foreach ($asset in $rel.assets) {
+              if ($keep -contains $asset.name) {
+                continue
+              }
+              Write-Host "Pruning stale asset: $($asset.name)"
+              Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/${{ github.repository }}/releases/assets/$($asset.id)" -Headers $headers | Out-Null
+            }
+          } catch {
+            Write-Host "No stale release assets to prune."
+          }

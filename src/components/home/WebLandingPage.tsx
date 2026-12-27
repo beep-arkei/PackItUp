@@ -62,7 +62,7 @@ const Reveal: React.FC<{ children: React.ReactNode; delay?: number; className?: 
 
 export const WebLandingPage: React.FC = () => {
   const { navigateToApp, setActiveModal, openHelpCenter } = useProject();
-  const { release, setupAsset, portableAsset } = useLatestRelease(true);
+  const { release, displayVersion, setupAsset, portableAsset } = useLatestRelease(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
 
@@ -222,7 +222,7 @@ export const WebLandingPage: React.FC = () => {
               <div className="font-mono-tech text-[11px] text-[#71717a] flex flex-wrap items-center gap-3">
                 <span>
                   {release
-                    ? `${release.tag_name}${primaryExe ? ` · ${formatFileMb(primaryExe.size)}` : ''}`
+                    ? `${displayVersion || release.tag_name}${primaryExe ? ` · ${formatFileMb(primaryExe.size)}` : ''}`
                     : 'Windows 10/11 · Web (Chromium & Firefox)'}
                 </span>
                 <span>·</span>

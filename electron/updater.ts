@@ -10,8 +10,10 @@ import {
   cleanReleaseNotes,
   extractVersionFromAssetName,
   isNewerVersion,
+  parseLatestYml,
   parseSemver,
   resolveGitHubRepo,
+  type LatestYmlMeta,
 } from './semver';
 
 interface UpdaterSettings {
@@ -26,11 +28,13 @@ interface GitHubReleaseAsset {
 
 interface GitHubReleasePayload {
   tag_name: string;
+  draft?: boolean;
   body?: string | null;
   assets: GitHubReleaseAsset[];
 }
 
 const CHECK_DELAY_MS = 5000;
+const RETRY_DELAY_MS = 45_000;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 function readPackageJson(): Record<string, unknown> {
@@ -58,8 +62,11 @@ export class PackItUpUpdater {
 
   private status: UpdaterStatus;
   private pendingPortableAsset: GitHubReleaseAsset | null = null;
+  private pendingInstallerAsset: GitHubReleaseAsset | null = null;
   private stagedPortablePath: string | null = null;
+  private stagedInstallerPath: string | null = null;
   private initialTimer: NodeJS.Timeout | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
   private intervalTimer: NodeJS.Timeout | null = null;
   private isDownloading = false;
 
@@ -140,6 +147,10 @@ export class PackItUpUpdater {
     autoUpdater.autoDownload = this.status.autoUpdateEnabled;
     autoUpdater.autoInstallOnAppQuit = false;
     autoUpdater.allowPrerelease = false;
+    autoUpdater.requestHeaders = {
+      'Cache-Control': 'no-cache',
+      Pragma: 'no-cache',
+    };
 
     autoUpdater.on('checking-for-update', () => {
       this.emit({ state: 'checking', errorMessage: null });
@@ -220,13 +231,163 @@ export class PackItUpUpdater {
       clearTimeout(this.initialTimer);
       this.initialTimer = null;
     }
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     if (this.intervalTimer) {
       clearInterval(this.intervalTimer);
       this.intervalTimer = null;
     }
   }
 
+  private scheduleTransientRetry(): void {
+    if (this.retryTimer || !this.isUpdateNetworkAllowed()) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.status.state === 'idle') {
+        void this.checkForUpdates(false);
+      }
+    }, RETRY_DELAY_MS);
+  }
+
+  private async fetchLatestYmlDirect(): Promise<LatestYmlMeta | null> {
+    if (!this.repo) return null;
+    try {
+      const ymlUrl = `https://github.com/${this.repo.owner}/${this.repo.repo}/releases/download/latest/latest.yml?t=${Date.now()}`;
+      const res = await fetch(ymlUrl, {
+        redirect: 'follow',
+        headers: {
+          'Cache-Control': 'no-cache',
+          'User-Agent': 'PackItUp-Updater',
+        },
+      });
+      if (!res.ok) return null;
+      const raw = await res.text();
+      return parseLatestYml(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchPortableReleaseWithFallback(): Promise<{
+    candidateVersion: string | null;
+    portableAsset: GitHubReleaseAsset | null;
+    releaseNotes: string | null;
+    tag: string;
+  }> {
+    if (!this.repo) {
+      throw new Error('GitHub repository metadata missing in package.json.');
+    }
+
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      'Cache-Control': 'no-cache',
+      'User-Agent': 'PackItUp-Updater',
+    };
+
+    const pickFromRelease = (release: GitHubReleasePayload) => {
+      const tag = release.tag_name ?? '';
+      const portableAsset =
+        (release.assets ?? []).find(
+          (a) => /portable/i.test(a.name) && a.name.toLowerCase().endsWith('.exe')
+        ) ?? null;
+      const candidateVersion = parseSemver(tag)
+        ? tag.replace(/^v/i, '')
+        : portableAsset
+          ? extractVersionFromAssetName(portableAsset.name)
+          : null;
+      return {
+        candidateVersion,
+        portableAsset,
+        releaseNotes: normalizeReleaseNotes(release.body),
+        tag,
+      };
+    };
+
+    let lastError: Error | null = null;
+
+    // 1. Primary: /releases/latest
+    try {
+      const res = await fetch(
+        `https://api.github.com/repos/${this.repo.owner}/${this.repo.repo}/releases/latest`,
+        { headers }
+      );
+      if (res.ok) {
+        const picked = pickFromRelease((await res.json()) as GitHubReleasePayload);
+        if (picked.portableAsset) return picked;
+      } else {
+        lastError = new Error(
+          res.status === 404
+            ? 'No published release found.'
+            : res.status === 403
+              ? 'GitHub API rate limit reached.'
+              : `GitHub API returned HTTP ${res.status}.`
+        );
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error('Unable to reach GitHub Releases.');
+    }
+
+    // 2. Secondary: /releases?per_page=10 (survives empty latest assets during uploads)
+    try {
+      const res = await fetch(
+        `https://api.github.com/repos/${this.repo.owner}/${this.repo.repo}/releases?per_page=10`,
+        { headers }
+      );
+      if (res.ok) {
+        const list = (await res.json()) as GitHubReleasePayload[];
+        if (Array.isArray(list)) {
+          for (const rel of list) {
+            if (rel.draft) continue;
+            const picked = pickFromRelease(rel);
+            if (picked.portableAsset) return picked;
+          }
+        }
+      }
+    } catch {
+      // fall through to direct CDN latest.yml
+    }
+
+    // 3. Tertiary: direct latest.yml over github.com CDN (no API rate limit!)
+    const yml = await this.fetchLatestYmlDirect();
+    if (yml) {
+      const portableName = `PackItUp-Portable-${yml.version}.exe`;
+      const portableUrl = `https://github.com/${this.repo.owner}/${this.repo.repo}/releases/download/latest/${portableName}`;
+      try {
+        const head = await fetch(portableUrl, {
+          method: 'HEAD',
+          redirect: 'follow',
+            headers: { 'User-Agent': 'PackItUp-Updater' },
+        });
+        if (head.ok) {
+          const contentLen = Number(head.headers.get('content-length') ?? 0);
+          return {
+            candidateVersion: yml.version,
+            portableAsset: {
+              name: portableName,
+              size: Number.isFinite(contentLen) && contentLen > 0 ? contentLen : 0,
+              browser_download_url: portableUrl,
+            },
+            releaseNotes: null,
+            tag: `v${yml.version}`,
+          };
+        }
+      } catch {
+        // ignore HEAD failure
+      }
+    }
+
+    if (lastError) throw lastError;
+    throw new Error('No Portable .exe asset found in recent releases.');
+  }
+
   public async checkForUpdates(manual = true): Promise<UpdaterStatus> {
+    if (manual && this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+
     if (!this.isUpdateNetworkAllowed()) {
       this.emit({
         state: manual ? 'up-to-date' : 'idle',
@@ -242,13 +403,50 @@ export class PackItUpUpdater {
       return this.getStatus();
     }
 
+    this.pendingInstallerAsset = null;
     this.emit({ state: 'checking', errorMessage: null, isManualCheck: manual });
 
     if (this.buildType === 'installer') {
       try {
         autoUpdater.autoDownload = this.status.autoUpdateEnabled;
         await autoUpdater.checkForUpdates();
+        return this.getStatus();
       } catch (err) {
+        // Fallback: direct latest.yml over GitHub web CDN (handles Atom/upload race issues)
+        const yml = await this.fetchLatestYmlDirect();
+        if (yml && isNewerVersion(yml.version, app.getVersion()) && this.repo) {
+          const installerUrl = `https://github.com/${this.repo.owner}/${this.repo.repo}/releases/download/latest/${encodeURIComponent(yml.path)}`;
+          this.pendingInstallerAsset = {
+            name: yml.path,
+            size: yml.size ?? 0,
+            browser_download_url: installerUrl,
+          };
+          this.emit({
+            state: 'available',
+            latestVersion: yml.version,
+            releaseNotes: `Direct update metadata loaded from latest.yml (v${yml.version}).`,
+            percent: 0,
+            bytesPerSecond: 0,
+            lastCheckedAt: Date.now(),
+            errorMessage: null,
+          });
+          if (this.status.autoUpdateEnabled) {
+            void this.downloadUpdate();
+          }
+          return this.getStatus();
+        }
+        if (yml && !isNewerVersion(yml.version, app.getVersion())) {
+          this.emit({
+            state: 'up-to-date',
+            latestVersion: app.getVersion(),
+            percent: 0,
+            bytesPerSecond: 0,
+            lastCheckedAt: Date.now(),
+            errorMessage: null,
+          });
+          return this.getStatus();
+        }
+
         if (manual) {
           this.emit({
             state: 'error',
@@ -257,12 +455,13 @@ export class PackItUpUpdater {
           });
         } else {
           this.emit({ state: 'idle' });
+          this.scheduleTransientRetry();
         }
       }
       return this.getStatus();
     }
 
-    // Mode B — Standalone Portable .exe via GitHub Releases API
+    // Mode B — Standalone Portable .exe (API + List Fallback + latest.yml CDN Fallback)
     if (!this.repo) {
       this.emit({
         state: manual ? 'error' : 'idle',
@@ -273,34 +472,8 @@ export class PackItUpUpdater {
     }
 
     try {
-      const apiUrl = `https://api.github.com/repos/${this.repo.owner}/${this.repo.repo}/releases/latest`;
-      const res = await fetch(apiUrl, {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'PackItUp-Updater',
-        },
-      });
-      if (!res.ok) {
-        throw new Error(
-          res.status === 404
-            ? 'No published release found.'
-            : res.status === 403
-              ? 'GitHub API rate limit reached.'
-              : `GitHub API returned HTTP ${res.status}.`
-        );
-      }
-
-      const release = (await res.json()) as GitHubReleasePayload;
-      const latestTag = release.tag_name ?? '';
-      const portableAsset = release.assets.find(
-        (a) => /portable/i.test(a.name) && a.name.toLowerCase().endsWith('.exe')
-      );
-
-      const candidateVersion = parseSemver(latestTag)
-        ? latestTag.replace(/^v/i, '')
-        : portableAsset
-          ? extractVersionFromAssetName(portableAsset.name)
-          : null;
+      const { candidateVersion, portableAsset, releaseNotes, tag } =
+        await this.fetchPortableReleaseWithFallback();
 
       if (!candidateVersion || !isNewerVersion(candidateVersion, app.getVersion())) {
         this.pendingPortableAsset = null;
@@ -314,14 +487,14 @@ export class PackItUpUpdater {
       }
 
       if (!portableAsset) {
-        throw new Error(`Release ${latestTag} does not include a Portable .exe asset.`);
+        throw new Error(`Release ${tag} does not include a Portable .exe asset.`);
       }
 
       this.pendingPortableAsset = portableAsset;
       this.emit({
         state: 'available',
         latestVersion: candidateVersion,
-        releaseNotes: normalizeReleaseNotes(release.body),
+        releaseNotes,
         percent: 0,
         bytesPerSecond: 0,
         lastCheckedAt: Date.now(),
@@ -340,6 +513,7 @@ export class PackItUpUpdater {
         });
       } else {
         this.emit({ state: 'idle' });
+        this.scheduleTransientRetry();
       }
     }
 
@@ -351,6 +525,32 @@ export class PackItUpUpdater {
     if (!this.isUpdateNetworkAllowed()) return;
 
     if (this.buildType === 'installer') {
+      if (this.pendingInstallerAsset) {
+        const asset = this.pendingInstallerAsset;
+        const stagingPath = path.join(os.tmpdir(), asset.name.replace(/[<>:"/\\|?*]/g, '_'));
+        this.isDownloading = true;
+        this.emit({ state: 'downloading', percent: 0, bytesPerSecond: 0, errorMessage: null });
+        try {
+          await this.streamDownloadToFile(asset, stagingPath);
+          this.stagedInstallerPath = stagingPath;
+          this.isDownloading = false;
+          this.emit({
+            state: 'downloaded',
+            percent: 100,
+            bytesPerSecond: 0,
+            errorMessage: null,
+          });
+        } catch (err) {
+          this.isDownloading = false;
+          await fs.unlink(stagingPath).catch(() => undefined);
+          this.emit({
+            state: 'error',
+            errorMessage: err instanceof Error ? err.message : 'Installer download failed.',
+          });
+        }
+        return;
+      }
+
       this.isDownloading = true;
       this.emit({ state: 'downloading', percent: 0, bytesPerSecond: 0, errorMessage: null });
       try {
@@ -377,53 +577,7 @@ export class PackItUpUpdater {
     this.emit({ state: 'downloading', percent: 0, bytesPerSecond: 0, errorMessage: null });
 
     try {
-      const res = await fetch(asset.browser_download_url, {
-        redirect: 'follow',
-        headers: { 'User-Agent': 'PackItUp-Updater' },
-      });
-      if (!res.ok || !res.body) {
-        throw new Error(`Download failed with HTTP ${res.status}.`);
-      }
-
-      const fileStream = createWriteStream(stagingPath);
-      const reader = res.body.getReader();
-      let received = 0;
-      const expected = asset.size;
-      const startMs = Date.now();
-      let lastEmitMs = 0;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        received += value.byteLength;
-        await new Promise<void>((resolve, reject) => {
-          fileStream.write(Buffer.from(value), (err) => (err ? reject(err) : resolve()));
-        });
-
-        const now = Date.now();
-        if (now - lastEmitMs >= 120 || received === expected) {
-          lastEmitMs = now;
-          const elapsedSec = Math.max(0.1, (now - startMs) / 1000);
-          const pct = expected > 0 ? Math.min(99, Math.round((received / expected) * 100)) : 0;
-          this.emit({
-            state: 'downloading',
-            percent: pct,
-            bytesPerSecond: Math.round(received / elapsedSec),
-          });
-        }
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        fileStream.end((err: Error | null | undefined) => (err ? reject(err) : resolve()));
-      });
-
-      const stat = await fs.stat(stagingPath);
-      if (expected > 0 && stat.size !== expected) {
-        await fs.unlink(stagingPath).catch(() => undefined);
-        throw new Error(`Downloaded size mismatch (${stat.size} vs expected ${expected} bytes).`);
-      }
-
+      await this.streamDownloadToFile(asset, stagingPath);
       this.stagedPortablePath = stagingPath;
       this.isDownloading = false;
       this.emit({
@@ -439,6 +593,55 @@ export class PackItUpUpdater {
         state: 'error',
         errorMessage: err instanceof Error ? err.message : 'Portable update download failed.',
       });
+    }
+  }
+
+  private async streamDownloadToFile(asset: GitHubReleaseAsset, destPath: string): Promise<void> {
+    const res = await fetch(asset.browser_download_url, {
+      redirect: 'follow',
+      headers: { 'User-Agent': 'PackItUp-Updater' },
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Download failed with HTTP ${res.status}.`);
+    }
+
+    const fileStream = createWriteStream(destPath);
+    const reader = res.body.getReader();
+    let received = 0;
+    const expected = asset.size;
+    const startMs = Date.now();
+    let lastEmitMs = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      received += value.byteLength;
+      await new Promise<void>((resolve, reject) => {
+        fileStream.write(Buffer.from(value), (err) => (err ? reject(err) : resolve()));
+      });
+
+      const now = Date.now();
+      if (now - lastEmitMs >= 120 || (expected > 0 && received === expected)) {
+        lastEmitMs = now;
+        const elapsedSec = Math.max(0.1, (now - startMs) / 1000);
+        const pct = expected > 0 ? Math.min(99, Math.round((received / expected) * 100)) : 0;
+        this.emit({
+          state: 'downloading',
+          percent: pct,
+          bytesPerSecond: Math.round(received / elapsedSec),
+        });
+      }
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      fileStream.end((err: Error | null | undefined) => (err ? reject(err) : resolve()));
+    });
+
+    const stat = await fs.stat(destPath);
+    if (expected > 0 && stat.size !== expected) {
+      await fs.unlink(destPath).catch(() => undefined);
+      throw new Error(`Downloaded size mismatch (${stat.size} vs expected ${expected} bytes).`);
     }
   }
 
@@ -458,6 +661,15 @@ export class PackItUpUpdater {
     if (this.status.state !== 'downloaded') return;
 
     if (this.buildType === 'installer') {
+      if (this.stagedInstallerPath && existsSync(this.stagedInstallerPath)) {
+        const child = spawn(this.stagedInstallerPath, [], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.unref();
+        app.quit();
+        return;
+      }
       autoUpdater.quitAndInstall(false, true);
       return;
     }

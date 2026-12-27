@@ -6,8 +6,16 @@ import { PixelIcon } from '../ui/PixelIcon';
 
 export const WindowsDownloadModal: React.FC = () => {
   const { setActiveModal, isDesktop } = useProject();
-  const { loading, release, setupAsset, portableAsset, error, releasesPageUrl } =
-    useLatestRelease(!isDesktop);
+  const {
+    loading,
+    release,
+    displayVersion,
+    setupAsset,
+    portableAsset,
+    error,
+    releasesPageUrl,
+    refresh,
+  } = useLatestRelease(!isDesktop);
 
   if (isDesktop) return null;
 
@@ -49,23 +57,39 @@ export const WindowsDownloadModal: React.FC = () => {
                 <div className="text-[11px] text-[var(--text-muted)]">
                   {error ?? 'No Windows .exe binaries attached to the latest release yet.'}
                 </div>
-                <a
-                  href={releasesPageUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] rounded-[2px] text-[var(--text-primary)]"
-                >
-                  <PixelIcon name="external" size={16} />
-                  Open GitHub Releases
-                </a>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={releasesPageUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] rounded-[2px] text-[var(--text-primary)]"
+                  >
+                    <PixelIcon name="external" size={16} />
+                    Open GitHub Releases
+                  </a>
+                  <ToolButton size="sm" onClick={refresh} title="Retry checking GitHub Releases">
+                    <PixelIcon name="refresh" size={16} />
+                    Retry
+                  </ToolButton>
+                </div>
               </div>
             ) : (
               <>
                 <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
                   <span className="text-[11px] text-[var(--text-secondary)]">Latest Release</span>
-                  <span className="font-mono-tech text-xs font-medium text-[var(--accent)]">
-                    {release?.tag_name}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-tech text-xs font-medium text-[var(--accent)]">
+                      {displayVersion || release?.tag_name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={refresh}
+                      title="Refresh release metadata"
+                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <PixelIcon name="refresh" size={16} />
+                    </button>
+                  </div>
                 </div>
 
                 {setupAsset && (

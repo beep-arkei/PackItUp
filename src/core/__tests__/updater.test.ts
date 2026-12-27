@@ -3,9 +3,16 @@ import {
   cleanReleaseNotes,
   extractVersionFromAssetName,
   isNewerVersion,
+  parseLatestYml,
   parseSemver,
   resolveGitHubRepo,
 } from '../../../electron/semver';
+import {
+  findWindowsAssets,
+  pickBestWindowsRelease,
+  resolveReleaseDisplayVersion,
+  type ReleaseMetadata,
+} from '../useLatestRelease';
 
 describe('electron/semver', () => {
   it('parses valid SemVer tags and rejects non-SemVer tags', () => {
@@ -85,5 +92,51 @@ describe('electron/semver', () => {
     expect(cleanReleaseNotes(undefined)).toBeNull();
     expect(cleanReleaseNotes('   \n  ')).toBeNull();
     expect(cleanReleaseNotes('<p>  </p>')).toBeNull();
+  });
+
+  it('parses electron-builder latest.yml metadata safely', () => {
+    const raw =
+      'version: 1.1.7\r\nfiles:\r\n  - url: PackItUp-Setup-1.1.7.exe\r\n    size: 100831838\r\npath: PackItUp-Setup-1.1.7.exe\r\n';
+    expect(parseLatestYml(raw)).toEqual({
+      version: '1.1.7',
+      path: 'PackItUp-Setup-1.1.7.exe',
+      size: 100831838,
+    });
+    expect(parseLatestYml('version: not-semver\npath: foo.exe\n')).toBeNull();
+    expect(parseLatestYml('')).toBeNull();
+  });
+
+  it('picks the best non-draft release containing Windows .exe assets and resolves display version', () => {
+    const emptyLatest: ReleaseMetadata = {
+      tag_name: 'latest',
+      html_url: 'https://github.com/beep-arkei/PackItUp/releases/tag/latest',
+      assets: [],
+    };
+    const draftWithExe: ReleaseMetadata = {
+      tag_name: 'v9.9.9',
+      draft: true,
+      html_url: 'https://github.com/beep-arkei/PackItUp/releases/tag/v9.9.9',
+      assets: [
+        { name: 'PackItUp-Setup-9.9.9.exe', size: 100, browser_download_url: 'https://example.com/s.exe' },
+      ],
+    };
+    const validRelease: ReleaseMetadata = {
+      tag_name: 'latest',
+      html_url: 'https://github.com/beep-arkei/PackItUp/releases/tag/latest',
+      assets: [
+        { name: 'PackItUp-Setup-1.1.7.exe', size: 1000, browser_download_url: 'https://example.com/setup.exe' },
+        { name: 'PackItUp-Portable-1.1.7.exe', size: 900, browser_download_url: 'https://example.com/portable.exe' },
+      ],
+    };
+
+    const picked = pickBestWindowsRelease([emptyLatest, draftWithExe, validRelease]);
+    expect(picked).toBe(validRelease);
+    const { setupAsset, portableAsset } = findWindowsAssets(picked!.assets);
+    expect(setupAsset?.name).toBe('PackItUp-Setup-1.1.7.exe');
+    expect(portableAsset?.name).toBe('PackItUp-Portable-1.1.7.exe');
+    expect(resolveReleaseDisplayVersion(picked, setupAsset, portableAsset)).toBe('v1.1.7');
+    expect(
+      resolveReleaseDisplayVersion({ ...validRelease, tag_name: 'v2.0.0' }, setupAsset, portableAsset)
+    ).toBe('v2.0.0');
   });
 });
