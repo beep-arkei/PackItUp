@@ -66,6 +66,32 @@ export interface NativeSoundIndexResult {
   entries: NativeSoundIndexEntry[];
 }
 
+export type RevealFileResult =
+  | { fullPath: string; materialized: boolean }
+  | { error: string };
+
+export interface ExternalPackChangedFile {
+  relativePath: string;
+  data: Uint8Array;
+  hash: string;
+  isNew: boolean;
+}
+
+export interface ExternalPackScanResult {
+  packDir: string;
+  exists: boolean;
+  changed: ExternalPackChangedFile[];
+}
+
+export interface ExternalPackWatchPayload {
+  packName: string;
+  changedPaths: string[];
+}
+
+export type ExtractAudioResult =
+  | { wavBytes: Uint8Array }
+  | { error: string };
+
 export type UpdaterPhase =
   | 'idle'
   | 'checking'
@@ -126,6 +152,26 @@ export interface PackItUpDesktopBridge {
     explicitIndexId?: string
   ) => Promise<NativeSoundIndexResult | null>;
   readAssetObject: (minecraftDir: string, hash: string) => Promise<Uint8Array | null>;
+  revealFileInExplorer: (
+    minecraftDir: string,
+    packName: string,
+    relativePackPath: string,
+    materializeBytes?: Uint8Array
+  ) => Promise<RevealFileResult>;
+  scanExternalPackChanges: (
+    minecraftDir: string,
+    packName: string,
+    knownHashes: Record<string, string>
+  ) => Promise<ExternalPackScanResult>;
+  readPackFileFromDisk: (
+    minecraftDir: string,
+    packName: string,
+    relativePackPath: string
+  ) => Promise<{ data: Uint8Array; hash: string } | null>;
+  startPackFolderWatch: (minecraftDir: string, packName: string) => Promise<boolean>;
+  stopPackFolderWatch: () => Promise<void>;
+  onExternalPackChanged: (cb: (payload: ExternalPackWatchPayload) => void) => () => void;
+  extractAudioWithFfmpeg: (fileName: string, bytes: Uint8Array) => Promise<ExtractAudioResult>;
   setZoomFactor: (factor: number) => void;
   getZoomFactor: () => number;
   readUiSettings: () => Promise<{ uiScale?: number; fontSize?: string } | null>;

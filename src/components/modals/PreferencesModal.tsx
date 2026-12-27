@@ -192,6 +192,20 @@ export const PreferencesModal: React.FC = () => {
             </div>
           </div>
 
+          {isDesktop && (
+            <div className="pt-4 border-t border-[var(--border)] flex flex-col gap-2">
+              <span className="inspector-heading">Live Disk Sync</span>
+              <ToggleSwitch
+                checked={Boolean(preferences.watchExternalPackChanges)}
+                onChange={(v) => updatePreferences({ watchExternalPackChanges: v })}
+                label="Auto-detect external file changes in pack folder"
+              />
+              <span className="text-[10px] text-[var(--text-muted)] leading-snug">
+                Watches your pushed <span className="font-mono-tech">resourcepacks/</span> folder (400ms debounce) and shows a Reload pill when files are edited in Explorer, Paint, or Audacity.
+              </span>
+            </div>
+          )}
+
           {isDesktop && updaterStatus && (
             <div className="pt-4 border-t border-[var(--border)] flex flex-col gap-3">
               <span className="inspector-heading">Updates</span>

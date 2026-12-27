@@ -1,6 +1,10 @@
 import type { PackItUpDesktopBridge } from '../../electron/types';
 
 export type {
+  ExternalPackChangedFile,
+  ExternalPackScanResult,
+  ExternalPackWatchPayload,
+  ExtractAudioResult,
   NativeEnvironmentInfo,
   NativeExportFile,
   NativeExportOptions,
@@ -11,6 +15,7 @@ export type {
   PackItUpDesktopBridge,
   PackItUpUpdaterBridge,
   PaintUpdatedPayload,
+  RevealFileResult,
   UpdaterBuildType,
   UpdaterPhase,
   UpdaterStatus,

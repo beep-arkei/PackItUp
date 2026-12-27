@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from 'electron';
 import type {
+  ExternalPackWatchPayload,
   NativeDeltaSyncOptions,
   NativeExportOptions,
   PackItUpDesktopBridge,
@@ -57,6 +58,34 @@ const bridge: PackItUpDesktopBridge = {
     ipcRenderer.invoke('packitup:resolve-asset-index', minecraftDir, versionName, explicitIndexId),
   readAssetObject: (minecraftDir: string, hash: string) =>
     ipcRenderer.invoke('packitup:read-asset-object', minecraftDir, hash),
+  revealFileInExplorer: (
+    minecraftDir: string,
+    packName: string,
+    relativePackPath: string,
+    materializeBytes?: Uint8Array
+  ) =>
+    ipcRenderer.invoke('packitup:reveal-file', minecraftDir, packName, relativePackPath, materializeBytes),
+  scanExternalPackChanges: (
+    minecraftDir: string,
+    packName: string,
+    knownHashes: Record<string, string>
+  ) => ipcRenderer.invoke('packitup:scan-external-pack', minecraftDir, packName, knownHashes),
+  readPackFileFromDisk: (minecraftDir: string, packName: string, relativePackPath: string) =>
+    ipcRenderer.invoke('packitup:read-pack-file', minecraftDir, packName, relativePackPath),
+  startPackFolderWatch: (minecraftDir: string, packName: string) =>
+    ipcRenderer.invoke('packitup:start-pack-watch', minecraftDir, packName),
+  stopPackFolderWatch: () => ipcRenderer.invoke('packitup:stop-pack-watch'),
+  onExternalPackChanged: (cb: (payload: ExternalPackWatchPayload) => void) => {
+    const listener = (_event: IpcRendererEvent, payload: ExternalPackWatchPayload) => {
+      cb(payload);
+    };
+    ipcRenderer.on('packitup:external-pack-changed', listener);
+    return () => {
+      ipcRenderer.removeListener('packitup:external-pack-changed', listener);
+    };
+  },
+  extractAudioWithFfmpeg: (fileName: string, bytes: Uint8Array) =>
+    ipcRenderer.invoke('packitup:extract-audio-ffmpeg', fileName, bytes),
   setZoomFactor: (factor: number) => {
     const clamped = Math.max(0.8, Math.min(1.5, Number.isFinite(factor) ? factor : 1));
     webFrame.setZoomFactor(clamped);

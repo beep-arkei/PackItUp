@@ -123,6 +123,7 @@ export interface PreferencesState {
   pushReturnFocus: boolean;
   uiScale: number;
   fontSize: UiFontSize;
+  watchExternalPackChanges: boolean;
 }
 
 export interface StatusBarTelemetry {
@@ -164,6 +165,7 @@ export const DEFAULT_PREFERENCES: PreferencesState = {
   pushReturnFocus: false,
   uiScale: 100,
   fontSize: 'default',
+  watchExternalPackChanges: false,
 };
 
 export const RESOLUTION_OPTIONS = [16, 32, 64, 128, 256, 512];

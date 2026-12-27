@@ -10,6 +10,7 @@ import { getPbrCompanionPaths } from '../../../core/labPbr';
 import { Equipment3DPreview } from './Equipment3DPreview';
 import { DockablePanel } from '../../workspace/DockablePanel';
 import { PixelizeModal } from './PixelizeModal';
+import { ImageDropModal, type ImageDropAction } from '../../modals/ImageDropModal';
 import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
 import { computeTextureCanvasDimensions } from '../../../core/pixelize';
 import { decodePngRgba, encodePngRgba, hasZeroAlphaRgbPixels, isCompletelyBlankRgba, resampleRgbaNearest } from '../../../core/pngCodec';
@@ -66,6 +67,7 @@ async function decodeImageBufferToCanvas(buffer: ArrayBuffer, mimeType = 'image/
 
 export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
   const {
+    isDesktop,
     activeProject,
     assets,
     readAssetData,
@@ -78,6 +80,9 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     updateActiveProject,
     updateTelemetry,
     registerUndoRedo,
+    revealAssetInExplorer,
+    reloadFromDisk,
+    reloadVersion,
     pushToast,
   } = useProject();
 
@@ -169,11 +174,17 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   }, [path]);
 
-  // Pixelize modal state
+  // Pixelize & Smart Image Drop modal state
   const [pixelizeState, setPixelizeState] = useState<{
     sourceCanvas: HTMLCanvasElement;
     existingCanvas: HTMLCanvasElement | null;
     isFromImport: boolean;
+  } | null>(null);
+  const [canvasDragOver, setCanvasDragOver] = useState(false);
+  const [droppedImage, setDroppedImage] = useState<{
+    fileName: string;
+    canvas: HTMLCanvasElement;
+    previewUrl: string;
   } | null>(null);
 
   const cloneCanvasSnapshot = (src: HTMLCanvasElement | null): HTMLCanvasElement | null => {
@@ -442,7 +453,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     return () => {
       cancelled = true;
     };
-  }, [path, readAssetData, readVanillaAssetData]);
+  }, [path, readAssetData, readVanillaAssetData, reloadVersion]);
 
   // Live-update unedited texture grid if Project Settings targetResolution changes
   useEffect(() => {
@@ -759,8 +770,85 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
 
   const currentStatus: AssetStatus = assetEntry?.status ?? 'vanilla';
 
+  const handleImageDropAction = (action: ImageDropAction) => {
+    if (!droppedImage) return;
+    const { canvas, fileName, previewUrl } = droppedImage;
+    URL.revokeObjectURL(previewUrl);
+    setDroppedImage(null);
+
+    if (action.kind === 'pixelize') {
+      setPixelizeState({
+        sourceCanvas: canvas,
+        existingCanvas: cloneCanvasSnapshot(liveCanvasRef.current),
+        isFromImport: true,
+      });
+      return;
+    }
+    if (action.kind === 'replace-resize') {
+      applyRawCanvas(canvas, `Replaced & resized canvas to ${canvas.width}×${canvas.height}. Click Save Edit to store.`);
+      return;
+    }
+    const targetW = dims.width;
+    const targetH = dims.height;
+    const out = document.createElement('canvas');
+    out.width = targetW;
+    out.height = targetH;
+    const ctx = out.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+    if (action.kind === 'layer' && action.mode === 'center') {
+      const dx = Math.round((targetW - canvas.width) / 2);
+      const dy = Math.round((targetH - canvas.height) / 2);
+      ctx.drawImage(canvas, dx, dy);
+    } else {
+      ctx.drawImage(canvas, 0, 0, targetW, targetH);
+    }
+    const imgData = ctx.getImageData(0, 0, targetW, targetH);
+    if (action.kind === 'layer' && pixelCanvasRef.current && mode === 'pixel') {
+      pixelCanvasRef.current.addLayerWithUndo(imgData, fileName.replace(/\.[^.]+$/, ''));
+      pushToast(`Added ${fileName} as new layer (Ctrl+Z to undo).`, 'success');
+    } else if (pixelCanvasRef.current && mode === 'pixel') {
+      pixelCanvasRef.current.replaceAllWithUndo(imgData);
+      pushToast(`Replaced texture with ${fileName} (Ctrl+Z to undo).`, 'success');
+    } else {
+      applyRawCanvas(out, `Replaced with ${fileName}. Click Save Edit to store.`);
+    }
+  };
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]">
+    <div
+      className="relative flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]"
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setCanvasDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setCanvasDragOver(false);
+      }}
+      onDrop={async (e) => {
+        if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+        e.preventDefault();
+        setCanvasDragOver(false);
+        const f = e.dataTransfer.files[0];
+        if (!f || !/\.(png|jpe?g|webp|bmp|gif)$/i.test(f.name)) return;
+        try {
+          const buf = await f.arrayBuffer();
+          const canvas = await decodeImageBufferToCanvas(buf, f.type || 'image/png');
+          const previewUrl = URL.createObjectURL(f);
+          setDroppedImage({ fileName: f.name, canvas, previewUrl });
+        } catch {
+          pushToast(`Could not decode dropped image ${f.name}.`, 'error');
+        }
+      }}
+    >
+      {canvasDragOver && (
+        <div className="pointer-events-none absolute inset-2 z-40 border border-dashed border-[var(--accent)] bg-[#121214]/80 flex items-center justify-center">
+          <span className="px-3 py-1.5 bg-[#18181b] border border-[var(--accent)] font-mono-tech text-xs text-[var(--accent)]">
+            Drop image to import into {path.split('/').pop()}
+          </span>
+        </div>
+      )}
       <input ref={importInputRef} type="file" accept="image/*" onChange={handleImportFile} className="hidden" />
 
       {/* Editor Sub-Toolbar */}
@@ -917,6 +1005,16 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
             <PixelIcon name="external" size={16} />
             URL
           </ToolButton>
+          {isDesktop && (
+            <>
+              <ToolButton size="xs" variant="ghost" title="Open file in Windows Explorer" onClick={() => void revealAssetInExplorer(path)}>
+                <PixelIcon name="folder" size={16} />
+              </ToolButton>
+              <ToolButton size="xs" variant="ghost" title="Reload this file from disk" onClick={() => void reloadFromDisk(path)}>
+                <PixelIcon name="refresh" size={16} />
+              </ToolButton>
+            </>
+          )}
 
           <select
             value={overrideRes !== null ? String(overrideRes) : ''}
@@ -1203,6 +1301,22 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
           targetPath={path}
           onApply={handleCloneApply}
           onClose={() => setShowCloneModal(false)}
+        />
+      )}
+      {droppedImage && (
+        <ImageDropModal
+          fileName={droppedImage.fileName}
+          targetName={path.split('/').pop() ?? path}
+          sourceWidth={droppedImage.canvas.width}
+          sourceHeight={droppedImage.canvas.height}
+          canvasWidth={dims.width}
+          canvasHeight={dims.height}
+          previewUrl={droppedImage.previewUrl}
+          onSelect={handleImageDropAction}
+          onClose={() => {
+            URL.revokeObjectURL(droppedImage.previewUrl);
+            setDroppedImage(null);
+          }}
         />
       )}
     </div>

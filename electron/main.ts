@@ -6,6 +6,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type {
+  ExternalPackChangedFile,
+  ExternalPackScanResult,
+  ExtractAudioResult,
   NativeDeltaSyncOptions,
   NativeDeltaSyncResult,
   NativeEnvironmentInfo,
@@ -14,6 +17,7 @@ import type {
   NativeSoundIndexEntry,
   NativeSoundIndexResult,
   OpenInPaintResult,
+  RevealFileResult,
 } from './types';
 import { reloadMinecraftWindow } from './minecraftReload';
 import { PackItUpUpdater } from './updater';
@@ -29,6 +33,108 @@ interface PaintWatchSession {
 }
 
 const paintSessions = new Map<string, PaintWatchSession>();
+const recentSelfWrites = new Map<string, number>();
+let packFolderWatcher: FSWatcher | null = null;
+let packFolderWatchDir: string | null = null;
+let packFolderWatchName: string | null = null;
+let packWatchTimer: NodeJS.Timeout | null = null;
+const packWatchPendingPaths = new Set<string>();
+
+const PACK_SCAN_EXTS = new Set([
+  '.png',
+  '.ogg',
+  '.json',
+  '.mcmeta',
+  '.txt',
+  '.properties',
+  '.fsh',
+  '.vsh',
+  '.glsl',
+  '.ttf',
+  '.otf',
+]);
+
+function resolvePackDir(minecraftDir: string, packName: string): { safeName: string; packDir: string; resolvedPackDir: string } {
+  const safeName = packName.replace(/[<>:"/\\|?*]/g, '_').trim() || 'PackItUp_Pack';
+  const baseDir =
+    path.basename(minecraftDir).toLowerCase() === 'resourcepacks'
+      ? minecraftDir
+      : path.join(minecraftDir, 'resourcepacks');
+  const packDir = path.join(baseDir, safeName);
+  return { safeName, packDir, resolvedPackDir: path.resolve(packDir) };
+}
+
+function recordSelfWrite(fullPath: string): void {
+  recentSelfWrites.set(path.resolve(fullPath).toLowerCase(), Date.now());
+  if (recentSelfWrites.size > 600) {
+    const cutoff = Date.now() - 5000;
+    for (const [k, ts] of recentSelfWrites.entries()) {
+      if (ts < cutoff) recentSelfWrites.delete(k);
+    }
+  }
+}
+
+function isRecentSelfWrite(fullPath: string): boolean {
+  const ts = recentSelfWrites.get(path.resolve(fullPath).toLowerCase());
+  return ts !== undefined && Date.now() - ts < 1400;
+}
+
+function stopActivePackWatcher(): void {
+  if (packWatchTimer) {
+    clearTimeout(packWatchTimer);
+    packWatchTimer = null;
+  }
+  packWatchPendingPaths.clear();
+  if (packFolderWatcher) {
+    try {
+      packFolderWatcher.close();
+    } catch {
+      // ignore
+    }
+    packFolderWatcher = null;
+  }
+  packFolderWatchDir = null;
+  packFolderWatchName = null;
+}
+
+async function collectPackFilesRecursive(
+  rootDir: string,
+  curDir: string,
+  knownHashes: Record<string, string>,
+  out: ExternalPackChangedFile[]
+): Promise<void> {
+  let entries;
+  try {
+    entries = await fs.readdir(curDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = path.join(curDir, entry.name);
+    if (entry.isDirectory()) {
+      await collectPackFilesRecursive(rootDir, full, knownHashes, out);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const ext = path.extname(entry.name).toLowerCase();
+    if (!PACK_SCAN_EXTS.has(ext)) continue;
+    try {
+      const buf = await fs.readFile(full);
+      const hash = crypto.createHash('sha256').update(buf).digest('hex');
+      const rel = path.relative(rootDir, full).replace(/\\/g, '/');
+      const prevHash = knownHashes[rel] ?? knownHashes[rel.toLowerCase()];
+      if (prevHash === hash) continue;
+      out.push({
+        relativePath: rel,
+        data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+        hash,
+        isNew: prevHash === undefined,
+      });
+    } catch {
+      // Skip locked or transient files
+    }
+  }
+}
 
 function isValidPngBuffer(buf: Buffer): boolean {
   return (
@@ -415,6 +521,7 @@ function registerIpcHandlers(): void {
       const fullPath = path.resolve(packDir, normalizedRel);
       if (!fullPath.startsWith(resolvedPackDir + path.sep)) continue;
       await fs.mkdir(path.dirname(fullPath), { recursive: true });
+      recordSelfWrite(fullPath);
       if (typeof file.data === 'string') {
         await fs.writeFile(fullPath, file.data, 'utf8');
       } else {
@@ -738,6 +845,178 @@ function registerIpcHandlers(): void {
     rendererAppReady = true;
     maybeDismissSplash();
   });
+
+  ipcMain.handle(
+    'packitup:reveal-file',
+    async (
+      _evt,
+      minecraftDir: string,
+      packName: string,
+      relativePackPath: string,
+      materializeBytes?: Uint8Array
+    ): Promise<RevealFileResult> => {
+      if (!minecraftDir || !packName || !relativePackPath) {
+        return { error: 'Missing Minecraft folder, pack name, or relative path.' };
+      }
+      const { packDir, resolvedPackDir } = resolvePackDir(minecraftDir, packName);
+      const cleanRel = relativePackPath.replace(/^[/\\]+/, '').replace(/\\/g, '/');
+      const fullPath = path.resolve(packDir, cleanRel);
+      if (!fullPath.startsWith(resolvedPackDir + path.sep)) {
+        return { error: 'Invalid path outside resource pack folder.' };
+      }
+
+      let materialized = false;
+      try {
+        if (!existsSync(fullPath)) {
+          if (!materializeBytes) {
+            return { error: `File does not exist yet in ${packDir}.` };
+          }
+          await fs.mkdir(path.dirname(fullPath), { recursive: true });
+          recordSelfWrite(fullPath);
+          await fs.writeFile(fullPath, Buffer.from(materializeBytes));
+          materialized = true;
+        }
+        shell.showItemInFolder(fullPath);
+        return { fullPath, materialized };
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Failed to reveal file in Explorer.' };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'packitup:scan-external-pack',
+    async (
+      _evt,
+      minecraftDir: string,
+      packName: string,
+      knownHashes: Record<string, string>
+    ): Promise<ExternalPackScanResult> => {
+      const { packDir } = resolvePackDir(minecraftDir, packName);
+      if (!existsSync(packDir)) {
+        return { packDir, exists: false, changed: [] };
+      }
+      const changed: ExternalPackChangedFile[] = [];
+      await collectPackFilesRecursive(packDir, packDir, knownHashes ?? {}, changed);
+      return { packDir, exists: true, changed };
+    }
+  );
+
+  ipcMain.handle(
+    'packitup:read-pack-file',
+    async (
+      _evt,
+      minecraftDir: string,
+      packName: string,
+      relativePackPath: string
+    ): Promise<{ data: Uint8Array; hash: string } | null> => {
+      const { packDir, resolvedPackDir } = resolvePackDir(minecraftDir, packName);
+      const cleanRel = relativePackPath.replace(/^[/\\]+/, '').replace(/\\/g, '/');
+      const fullPath = path.resolve(packDir, cleanRel);
+      if (!fullPath.startsWith(resolvedPackDir + path.sep) || !existsSync(fullPath)) {
+        return null;
+      }
+      try {
+        const buf = await fs.readFile(fullPath);
+        const hash = crypto.createHash('sha256').update(buf).digest('hex');
+        return {
+          data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+          hash,
+        };
+      } catch {
+        return null;
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'packitup:start-pack-watch',
+    async (_evt, minecraftDir: string, packName: string): Promise<boolean> => {
+      stopActivePackWatcher();
+      if (!minecraftDir || !packName) return false;
+      const { safeName, packDir } = resolvePackDir(minecraftDir, packName);
+      if (!existsSync(packDir)) return false;
+
+      try {
+        packFolderWatchDir = packDir;
+        packFolderWatchName = safeName;
+        packFolderWatcher = watch(packDir, { recursive: true }, (_eventType, filename) => {
+          if (!filename || !mainWindow || mainWindow.isDestroyed()) return;
+          const rel = String(filename).replace(/\\/g, '/');
+          const ext = path.extname(rel).toLowerCase();
+          if (!PACK_SCAN_EXTS.has(ext)) return;
+          const full = path.join(packDir, rel);
+          if (isRecentSelfWrite(full)) return;
+          packWatchPendingPaths.add(rel);
+          if (packWatchTimer) clearTimeout(packWatchTimer);
+          packWatchTimer = setTimeout(() => {
+            if (!mainWindow || mainWindow.isDestroyed() || packWatchPendingPaths.size === 0) return;
+            const changedPaths = Array.from(packWatchPendingPaths);
+            packWatchPendingPaths.clear();
+            mainWindow.webContents.send('packitup:external-pack-changed', {
+              packName: packFolderWatchName ?? safeName,
+              changedPaths,
+            });
+          }, 400);
+        });
+        return Boolean(packFolderWatchDir);
+      } catch {
+        stopActivePackWatcher();
+        return false;
+      }
+    }
+  );
+
+  ipcMain.handle('packitup:stop-pack-watch', () => {
+    stopActivePackWatcher();
+  });
+
+  ipcMain.handle(
+    'packitup:extract-audio-ffmpeg',
+    async (_evt, fileName: string, bytes: Uint8Array): Promise<ExtractAudioResult> => {
+      const tmpDir = path.join(os.tmpdir(), 'packitup-media', crypto.randomUUID());
+      const ext = path.extname(fileName || '.mp4').replace(/[^a-zA-Z0-9.]/g, '') || '.mp4';
+      const inPath = path.join(tmpDir, `input${ext}`);
+      const outPath = path.join(tmpDir, 'output.wav');
+      try {
+        await fs.mkdir(tmpDir, { recursive: true });
+        await fs.writeFile(inPath, Buffer.from(bytes));
+
+        const errMsg = await new Promise<string | null>((resolve) => {
+          let stderr = '';
+          const child = spawn(
+            'ffmpeg',
+            ['-y', '-i', inPath, '-vn', '-acodec', 'pcm_s16le', '-ar', '44100', outPath],
+            { stdio: ['ignore', 'ignore', 'pipe'] }
+          );
+          child.stderr?.on('data', (chunk: Buffer) => {
+            stderr += chunk.toString('utf8');
+          });
+          child.once('error', () => {
+            resolve('FFmpeg is not installed on PATH. Try converting the file to .mp4/.webm/.ogg.');
+          });
+          child.once('close', (code) => {
+            if (code === 0 && existsSync(outPath)) {
+              resolve(null);
+            } else if (/does not contain any stream|output file.*empty|no audio/i.test(stderr)) {
+              resolve(`No audio track found in ${fileName}.`);
+            } else {
+              resolve(`FFmpeg could not extract audio from ${fileName} (exit ${code ?? 'err'}).`);
+            }
+          });
+        });
+
+        if (errMsg) return { error: errMsg };
+        const wavBuf = await fs.readFile(outPath);
+        if (wavBuf.length <= 44) return { error: `No audio track found in ${fileName}.` };
+        return { wavBytes: new Uint8Array(wavBuf.buffer, wavBuf.byteOffset, wavBuf.byteLength) };
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : `Failed to extract audio from ${fileName}.` };
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+  );
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -784,6 +1063,7 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   appUpdater?.stopSchedule();
+  stopActivePackWatcher();
   for (const id of Array.from(paintSessions.keys())) {
     const s = paintSessions.get(id);
     if (!s) continue;

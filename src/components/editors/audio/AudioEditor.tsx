@@ -38,6 +38,9 @@ import {
 } from '../../../core/audioEditOps';
 import { ContextMenu, type ContextMenuItem } from '../../ui/ContextMenu';
 import { CloneAssetModal, type CloneSelectionPayload } from '../../modals/CloneAssetModal';
+import { SUPPORTED_AUDIO_VIDEO_ACCEPT, decodeMediaToAudioBuffer, isVideoFileName } from '../../../core/mediaAudioExtractor';
+import { inspectOggBuffer, isSoundReferencedInSoundsJson, type OggInspectionResult } from '../../../core/oggInspector';
+import { VIDEO_DROP_EXTS, AUDIO_DROP_EXTS, getFileExtLower } from '../../../core/dropMatcher';
 import { RotaryDial } from '../../ui/RotaryDial';
 import { PrecisionSlider } from '../../ui/PrecisionSlider';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
@@ -203,6 +206,7 @@ interface ClipDragState {
 
 export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
   const {
+    isDesktop,
     assets,
     readAssetData,
     saveAssetEdit,
@@ -213,6 +217,11 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
     soundIndexSummary,
     loadVanillaSoundsFromFolder,
     registerUndoRedo,
+    revealAssetInExplorer,
+    reloadFromDisk,
+    reloadVersion,
+    fixAndReencodeOgg,
+    linkSoundInSoundsJson,
     pushToast,
   } = useProject();
 
@@ -221,6 +230,10 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [missing, setMissing] = useState(false);
+  const [oggWarning, setOggWarning] = useState<OggInspectionResult | null>(null);
+  const [unlinkedCustomSound, setUnlinkedCustomSound] = useState(false);
+  const [linkEventDraft, setLinkEventDraft] = useState('');
+  const [repairingOgg, setRepairingOgg] = useState(false);
 
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -389,14 +402,34 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
     void readAssetData(path).then(async (bin) => {
       if (cancelled) return;
       if (!bin) {
+        setOggWarning(null);
         setMissing(true);
         setTracks([]);
         setLoading(false);
         return;
       }
+      if (path.toLowerCase().endsWith('.ogg')) {
+        const insp = inspectOggBuffer(bin.data);
+        setOggWarning(insp.valid ? null : insp);
+      } else {
+        setOggWarning(null);
+      }
+      const entry = assets.find((a) => a.path === path);
+      if (entry?.source === 'custom' && path.toLowerCase().includes('/sounds/')) {
+        const soundsBin = await readAssetData('assets/minecraft/sounds.json');
+        const rawSounds = soundsBin ? new TextDecoder().decode(soundsBin.data) : null;
+        const linked = isSoundReferencedInSoundsJson(path, rawSounds);
+        setUnlinkedCustomSound(!linked);
+        if (!linked) {
+          const stem = (path.split('/').pop() ?? 'sound').replace(/\.ogg$/i, '');
+          setLinkEventDraft(`custom.${stem}`);
+        }
+      } else {
+        setUnlinkedCustomSound(false);
+      }
       try {
         const ctx = getAudioCtx();
-        const decoded = await ctx.decodeAudioData(bin.data.slice(0));
+        const decoded = await decodeMediaToAudioBuffer(bin.data, path, ctx);
         if (cancelled) return;
         initSingleTrack(path.split('/').pop() ?? 'audio.ogg', decoded);
       } catch {
@@ -410,7 +443,7 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
       cancelled = true;
       stopPlayback();
     };
-  }, [path, readAssetData, initSingleTrack, stopPlayback]);
+  }, [path, readAssetData, initSingleTrack, stopPlayback, reloadVersion]);
 
   const undo = useCallback(() => {
     setUndoStack((prev) => {
@@ -1125,14 +1158,17 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
     try {
       const buf = await file.arrayBuffer();
       const ctx = getAudioCtx();
-      const decoded = await ctx.decodeAudioData(buf.slice(0));
+      if (isVideoFileName(file.name)) {
+        pushToast(`Extracting audio track from ${file.name}...`, 'info');
+      }
+      const decoded = await decodeMediaToAudioBuffer(buf, file.name, ctx);
       if (tracks.length === 0) {
         initSingleTrack(file.name, decoded);
       } else {
         setPendingImport({ name: file.name, buffer: decoded });
       }
-    } catch {
-      pushToast('Browser could not decode this audio file.', 'error');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : `No audio track found in ${file.name}.`, 'error');
     }
   };
 
@@ -1392,7 +1428,7 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
   if (missing || tracks.length === 0) {
     return (
       <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]">
-        <input ref={importInputRef} type="file" accept=".ogg,.mp3,.wav,.flac,audio/*" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void handleImportFileObj(f); }} className="hidden" />
+        <input ref={importInputRef} type="file" accept={SUPPORTED_AUDIO_VIDEO_ACCEPT} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void handleImportFileObj(f); }} className="hidden" />
         <input
           ref={assetsFolderRef}
           type="file"
@@ -1445,13 +1481,22 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
         e.preventDefault();
         setIsDragOver(false);
         const f = e.dataTransfer.files?.[0];
-        if (f && f.type.startsWith('audio/')) void handleImportFileObj(f);
+        if (!f) return;
+        const ext = getFileExtLower(f.name);
+        if (
+          f.type.startsWith('audio/') ||
+          f.type.startsWith('video/') ||
+          AUDIO_DROP_EXTS.includes(ext) ||
+          VIDEO_DROP_EXTS.includes(ext)
+        ) {
+          void handleImportFileObj(f);
+        }
       }}
     >
       <input
         ref={importInputRef}
         type="file"
-        accept=".ogg,.mp3,.wav,.flac,audio/*"
+        accept={SUPPORTED_AUDIO_VIDEO_ACCEPT}
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = '';
@@ -1459,6 +1504,59 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
         }}
         className="hidden"
       />
+
+      {/* Non-Vorbis Ogg Validation Warning & 1-Click Auto-Repair */}
+      {oggWarning && (
+        <div className="px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 bg-[var(--danger-muted)] border-b border-[var(--danger)]/50 text-[11px] text-[var(--danger)]">
+          <span>
+            <strong>Sound compatibility issue:</strong> {oggWarning.label}. This causes Minecraft&apos;s <span className="font-mono-tech">&quot;sound not loaded&quot;</span> error.
+          </span>
+          <ToolButton
+            size="xs"
+            variant="primary"
+            disabled={repairingOgg}
+            onClick={async () => {
+              setRepairingOgg(true);
+              try {
+                const ok = await fixAndReencodeOgg(path);
+                if (ok) setOggWarning(null);
+              } finally {
+                setRepairingOgg(false);
+              }
+            }}
+          >
+            {repairingOgg ? 'Encoding...' : 'Fix & Re-Encode to Ogg Vorbis'}
+          </ToolButton>
+        </div>
+      )}
+
+      {/* Unlinked Custom Sound Notice */}
+      {unlinkedCustomSound && (
+        <div className="px-3 py-1.5 shrink-0 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-elevated)] border-b border-[var(--accent)]/40 text-[10px]">
+          <span className="text-[var(--text-secondary)]">
+            Custom <span className="font-mono-tech">.ogg</span> is not yet registered in <span className="font-mono-tech">sounds.json</span>.
+          </span>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={linkEventDraft}
+              onChange={(e) => setLinkEventDraft(e.target.value)}
+              placeholder="entity.creeper.hurt"
+              className="h-5 px-1.5 font-mono-tech text-[10px] bg-[var(--bg-canvas)] border border-[var(--border)] rounded-[2px] w-44"
+            />
+            <ToolButton
+              size="xs"
+              variant="primary"
+              onClick={async () => {
+                const ok = await linkSoundInSoundsJson(path, linkEventDraft);
+                if (ok) setUnlinkedCustomSound(false);
+              }}
+            >
+              Link in sounds.json
+            </ToolButton>
+          </div>
+        </div>
+      )}
 
       {/* Dismissible Vorbis Banner */}
       {!preferences.dismissedOggBanner && (
@@ -1526,10 +1624,20 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
             <PixelIcon name="mic" size={16} />
             Mic
           </ToolButton>
-          <ToolButton size="xs" variant="ghost" onClick={() => importInputRef.current?.click()} title="Import .mp3/.wav/.flac/.ogg">
+          <ToolButton size="xs" variant="ghost" onClick={() => importInputRef.current?.click()} title="Import Audio or Video (.ogg/.mp3/.wav/.flac/.mp4/.webm/.mov/.mkv)">
             <PixelIcon name="upload" size={16} />
             Import
           </ToolButton>
+          {isDesktop && (
+            <>
+              <ToolButton size="xs" variant="ghost" onClick={() => void revealAssetInExplorer(path)} title="Open file in Windows Explorer">
+                <PixelIcon name="folder" size={16} />
+              </ToolButton>
+              <ToolButton size="xs" variant="ghost" onClick={() => void reloadFromDisk(path)} title="Reload this sound from disk">
+                <PixelIcon name="refresh" size={16} />
+              </ToolButton>
+            </>
+          )}
           <ToolButton size="xs" variant="ghost" onClick={() => setShowCloneModal(true)} title="Clone from another Minecraft sound">
             <PixelIcon name="copy" size={16} />
             Clone From...

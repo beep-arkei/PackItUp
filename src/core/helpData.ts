@@ -74,8 +74,10 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       'Click "MC Pitch" next to Play to audition with Minecraft’s authentic random 0.85x–1.15x pitch variation.',
       'Apply 1-click Minecraft FX presets inside the FX Rack: Clean Voice, Cave / Echo, Underwater Muffled, Nether Deep Monster, Retro 8-Bit, and Radio / Walkie-Talkie.',
       'Right-click clips (Split at Cursor, Fades, Join, Mute), range selections, empty track lanes, track headers (Bounce/Freeze with FX), and the time ruler (Set Loop Start/End).',
+      'Drop or import .mp4, .webm, .mov, .m4v, or .mkv videos directly onto the Audio Timeline to extract audio (native decode first, FFmpeg fallback on desktop). Invalid non-Vorbis .ogg files show a 1-click Auto-Repair banner.',
+      'In sounds.json, click Browse Minecraft Sounds to Link (shared reference) or Fork Copy (isolated file for that mob/event only).',
     ],
-    keywords: ['audio', 'sound', 'ogg', 'vorbis', 'mic', 'record', 'noise', 'cleanup', 'gate', 'split', 'range', 'ripple', 'join', 'glue', 'auto-trim', 'jitter', 'preset', 'fx', 'context menu', 'right-click'],
+    keywords: ['audio', 'sound', 'ogg', 'vorbis', 'mic', 'record', 'noise', 'cleanup', 'gate', 'split', 'range', 'ripple', 'join', 'glue', 'auto-trim', 'jitter', 'preset', 'fx', 'context menu', 'right-click', 'video', 'mp4', 'webm', 'mov', 'mkv', 'ffmpeg', 'repair', 'sounds.json', 'fork', 'link'],
   },
   {
     id: 'models',
@@ -234,9 +236,11 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
       'In Dynamic Tag Tree, drag [MediaType], [Domain], [Subject], and [Variant] pills to reorganize the entire hierarchy live.',
       'Subject Grouping pairs textures, .ogg sounds, and models for the same object (e.g., Creeper) with mini completion counters.',
       'Toggle "Separate Edited & Saved Resources" to pin WIP/Completed items above remaining Vanilla files.',
-      'Multi-select checkboxes unlock batch actions: Mark Completed, Ignore, Reset to Vanilla, and Batch Values color grading.',
+      'Multi-select with Ctrl+Click, Shift+Click, and Esc (clear) to unlock batch actions: Mark Completed, Ignore, Repair (Vanilla), Batch Values, Batch Clone From..., and Batch Audio Mixer (for 2+ .ogg files).',
+      'Drag OS files onto any folder in Explorer for smart matching (replace/skip matched files, map unmatched files to an existing asset, or add as new with auto PNG/Ogg Vorbis conversion). Drag images directly onto the Pixel Canvas for 4-way import choices.',
+      'Windows .exe: right-click any file to Open in Explorer (extracts a real copy if only in memory/vanilla) or Reload from Disk (Ctrl+R). Enable optional auto-detect watch in Preferences.',
     ],
-    keywords: ['navigation', 'explorer', 'plain', 'tree', 'tag', 'pill', 'subject', 'grid', 'contact sheet', 'validation', 'issues', 'progress', 'status', 'wip', 'completed'],
+    keywords: ['navigation', 'explorer', 'plain', 'tree', 'tag', 'pill', 'subject', 'grid', 'contact sheet', 'validation', 'issues', 'progress', 'status', 'wip', 'completed', 'batch clone', 'batch mixer', 'drag and drop', 'reload', 'disk sync', 'open in explorer', 'ctrl+r'],
   },
 ];
 
@@ -307,6 +311,13 @@ export const HELP_FAQS: HelpFaqItem[] = [
     answer:
       'Standalone _e.png overlays (managed in Project → Extensions Studio with optifine/emissive.properties) make pixels glow in darkness for non-shader players using Continuity, ETF, or OptiFine. LabPBR _s.png maps (created in the PBR tab) store emissive glow inside the alpha channel strictly for Iris / OptiFine shader packs like BSL and Complementary.',
     keywords: ['emissive', '_e.png', '_s.png', 'labpbr', 'shader', 'continuity', 'etf', 'optifine', 'difference'],
+  },
+  {
+    id: 'sound-not-loaded',
+    question: 'Why does Minecraft say "sound not loaded" after I edit an .ogg file externally?',
+    answer:
+      'Minecraft: Java Edition only accepts Ogg Vorbis audio — renamed .mp3/.wav files or Ogg Opus files fail silently with "sound not loaded". Click Reload from Disk (Ctrl+R) in PackItUp; if the file is not valid Ogg Vorbis, an inline warning banner appears with a 1-click "Fix & Re-Encode to Ogg Vorbis" button. Custom .ogg files also need an entry in sounds.json.',
+    keywords: ['sound not loaded', 'ogg', 'opus', 'vorbis', 'external', 'reload', 'repair', 'sounds.json'],
   },
   {
     id: 'upgrade-backup',

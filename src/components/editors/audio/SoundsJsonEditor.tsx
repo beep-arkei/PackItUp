@@ -5,6 +5,9 @@ import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import type { AssetStatus } from '../../../core/types';
 import { renderMultiTrackAndEncodeOgg } from './oggEncoder';
 import { createDefaultFxRack } from './studioTypes';
+import { SoundBrowserModal, type SoundAssignMode } from './SoundBrowserModal';
+import { SUPPORTED_AUDIO_VIDEO_ACCEPT, decodeMediaToAudioBuffer } from '../../../core/mediaAudioExtractor';
+import { suggestForkSoundId } from '../../../core/oggInspector';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { PrecisionSlider } from '../../ui/PrecisionSlider';
@@ -45,6 +48,8 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
   const [newEventName, setNewEventName] = useState('');
   const [missing, setMissing] = useState(false);
   const [uploadingCustom, setUploadingCustom] = useState(false);
+  const [showSoundBrowser, setShowSoundBrowser] = useState(false);
+  const [browserInitialId, setBrowserInitialId] = useState<string | undefined>(undefined);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const customOggInputRef = useRef<HTMLInputElement>(null);
   const savedSnapRef = useRef<{ raw: string; pretty: string }>({ raw: '{}', pretty: '{}' });
@@ -155,8 +160,7 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
       if (file.name.toLowerCase().endsWith('.ogg')) {
         oggBytes = await file.arrayBuffer();
       } else {
-        const ctx = new AudioContext();
-        const decoded = await ctx.decodeAudioData((await file.arrayBuffer()).slice(0));
+        const decoded = await decodeMediaToAudioBuffer(await file.arrayBuffer(), file.name);
         oggBytes = await renderMultiTrackAndEncodeOgg(
           [
             {
@@ -215,6 +219,84 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   };
 
+  const handleBrowserAssign = async (payload: {
+    mode: SoundAssignMode;
+    soundId: string;
+    sourceAssetPath: string;
+    replaceVanilla: boolean;
+    openInStudio: boolean;
+  }) => {
+    if (!selectedEvent) return;
+    const def = registry[selectedEvent];
+    if (!def) return;
+
+    if (payload.mode === 'link') {
+      setRegistry((prev) => ({
+        ...prev,
+        [selectedEvent]: {
+          ...prev[selectedEvent],
+          sounds: [...prev[selectedEvent].sounds, { name: payload.soundId, volume: 1, pitch: 1, weight: 1 }],
+        },
+      }));
+      pushToast(`Linked "${payload.soundId}". Click Save to persist sounds.json.`, 'success');
+      return;
+    }
+
+    const srcBin = await readAssetData(payload.sourceAssetPath);
+    if (!srcBin) {
+      pushToast(`Source sound not loaded: ${payload.sourceAssetPath}`, 'error');
+      return;
+    }
+    const targetPath = `assets/minecraft/sounds/${payload.soundId.replace(/^minecraft:/, '')}.ogg`;
+    await saveAssetEdit(targetPath, srcBin.data.slice(0), { mimeType: 'audio/ogg', markStatus: 'wip' });
+
+    const nextRegistry: Record<string, SoundEventDef> = {
+      ...registry,
+      [selectedEvent]: {
+        ...def,
+        ...(payload.replaceVanilla ? { replace: true } : {}),
+        sounds: [...def.sounds, { name: payload.soundId, volume: 1, pitch: 1, weight: 1 }],
+      },
+    };
+    setRegistry(nextRegistry);
+    const out = JSON.stringify(nextRegistry, null, 2);
+    await saveAssetEdit(path, out, { mimeType: 'application/json' });
+    savedSnapRef.current = { raw: out, pretty: out };
+    setRawText(out);
+    refreshTextValidation(path, out);
+    pushToast(`Copied to isolated sound "${payload.soundId}".`, 'success');
+    if (payload.openInStudio) {
+      setActivePath(targetPath);
+    }
+  };
+
+  const handleQuickForkEntry = async (entryName: string) => {
+    if (!selectedEvent) return;
+    const srcPath = `assets/minecraft/sounds/${entryName.replace(/^minecraft:/, '')}.ogg`;
+    const bin = await readAssetData(srcPath);
+    if (!bin) {
+      pushToast(`Source sound not loaded: ${srcPath}`, 'warning');
+      return;
+    }
+    const forkId = suggestForkSoundId(selectedEvent, entryName);
+    const targetPath = `assets/minecraft/sounds/${forkId}.ogg`;
+    await saveAssetEdit(targetPath, bin.data.slice(0), { mimeType: 'audio/ogg', markStatus: 'wip' });
+    const current = registry[selectedEvent];
+    if (current) {
+      const nextSounds = current.sounds.map((s) => {
+        const sObj: SoundEntry = typeof s === 'string' ? { name: s } : s;
+        return sObj.name === entryName ? { ...sObj, name: forkId } : s;
+      });
+      const nextRegistry = { ...registry, [selectedEvent]: { ...current, sounds: nextSounds } };
+      setRegistry(nextRegistry);
+      const out = JSON.stringify(nextRegistry, null, 2);
+      await saveAssetEdit(path, out, { mimeType: 'application/json' });
+      savedSnapRef.current = { raw: out, pretty: out };
+      setRawText(out);
+      pushToast(`Forked "${entryName}" → "${forkId}". Original left untouched.`, 'success');
+    }
+  };
+
   if (missing && Object.keys(registry).length === 0) {
     return (
       <EmptyState
@@ -251,7 +333,7 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
       <input
         ref={customOggInputRef}
         type="file"
-        accept=".ogg,.mp3,.wav,.flac,audio/*"
+        accept={SUPPORTED_AUDIO_VIDEO_ACCEPT}
         className="hidden"
         onChange={handleUploadCustomVariation}
       />
@@ -437,14 +519,25 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inspector-heading">Variations ({currentDef.sounds.length})</span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <ToolButton
+                        size="xs"
+                        variant="primary"
+                        onClick={() => {
+                          setBrowserInitialId(undefined);
+                          setShowSoundBrowser(true);
+                        }}
+                      >
+                        <PixelIcon name="search" size={16} />
+                        Browse Minecraft Sounds
+                      </ToolButton>
                       <ToolButton
                         size="xs"
                         disabled={uploadingCustom}
                         onClick={() => customOggInputRef.current?.click()}
                       >
                         <PixelIcon name="upload" size={16} />
-                        {uploadingCustom ? 'Encoding...' : 'Add Custom .ogg'}
+                        {uploadingCustom ? 'Encoding...' : 'Add Audio / Video'}
                       </ToolButton>
                       <ToolButton
                         size="xs"
@@ -456,7 +549,7 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
                         }}
                       >
                         <PixelIcon name="plus" size={16} />
-                        Add Existing
+                        Blank Entry
                       </ToolButton>
                     </div>
                   </div>
@@ -475,9 +568,24 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
                       updateCurrentDef({ sounds: next });
                     };
                     const assetPath = `assets/minecraft/sounds/${entry.name.replace(/^minecraft:/, '')}.ogg`;
+                    const isCustomFork = entry.name.includes('_custom') || entry.name.startsWith('custom/');
                     return (
                       <div key={idx} className="p-3 bg-[var(--bg-panel)] border border-[var(--border)] flex flex-col gap-2">
                         <div className="flex items-center gap-1.5">
+                          <span
+                            className={`px-1 py-0.5 font-mono-tech text-[9px] border shrink-0 ${
+                              isCustomFork
+                                ? 'border-[var(--accent)]/50 text-[var(--accent)] bg-[var(--accent-muted)]'
+                                : 'border-[var(--border)] text-[var(--text-muted)] bg-[var(--bg-elevated)]'
+                            }`}
+                            title={
+                              isCustomFork
+                                ? 'Isolated custom sound copy'
+                                : 'Shared link to existing Minecraft sound'
+                            }
+                          >
+                            {isCustomFork ? 'Copy' : 'Linked'}
+                          </span>
                           <input
                             list="packitup-ogg-list"
                             value={entry.name}
@@ -487,6 +595,16 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
                           <ToolButton size="xs" title="Play preview" onClick={() => void previewSound(entry.name)}>
                             <PixelIcon name="play" size={16} />
                           </ToolButton>
+                          {!isCustomFork && (
+                            <ToolButton
+                              size="xs"
+                              variant="ghost"
+                              title="Fork as separate copy for this mob/event only"
+                              onClick={() => void handleQuickForkEntry(entry.name)}
+                            >
+                              <PixelIcon name="copy" size={16} />
+                            </ToolButton>
+                          )}
                           <ToolButton
                             size="xs"
                             variant="ghost"
@@ -524,6 +642,14 @@ export const SoundsJsonEditor: React.FC<{ path: string }> = ({ path }) => {
             )}
           </div>
         </div>
+      )}
+      {showSoundBrowser && selectedEvent && (
+        <SoundBrowserModal
+          eventName={selectedEvent}
+          initialSoundId={browserInitialId}
+          onAssign={handleBrowserAssign}
+          onClose={() => setShowSoundBrowser(false)}
+        />
       )}
     </div>
   );

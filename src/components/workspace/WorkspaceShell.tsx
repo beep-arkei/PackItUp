@@ -42,6 +42,9 @@ export const WorkspaceShell: React.FC = () => {
     importJar,
     setActiveModal,
     updateActiveProject,
+    externalChangedPaths,
+    reloadFromDisk,
+    dismissExternalChanges,
   } = useProject();
 
   const {
@@ -260,6 +263,29 @@ export const WorkspaceShell: React.FC = () => {
         {/* Center Main Column + Bottom Dock */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bg-canvas)]">
+            {externalChangedPaths.length > 0 && (
+              <div className="px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 bg-[#1a221d] border-b border-[#3ea66b]/50 text-[11px] text-[#f4f4f5]">
+                <span className="truncate">
+                  External changes detected in pack folder (<span className="font-mono-tech text-[#3ea66b]">{externalChangedPaths.length}</span> file{externalChangedPaths.length === 1 ? '' : 's'}).
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void reloadFromDisk()}
+                    className="h-5 px-2 bg-[#3ea66b] hover:bg-[#49b879] text-[#121214] font-semibold text-[10px] rounded-[2px] cursor-pointer"
+                  >
+                    Reload from Disk
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissExternalChanges}
+                    className="text-[10px] font-mono-tech text-[#a1a1aa] hover:text-[#f4f4f5] cursor-pointer px-1"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
             {showOutdatedBanner && activeProject && (
               <div className="px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 bg-[#221d14] border-b border-[#d99b38]/50 text-[11px] text-[#f4f4f5]">
                 <span className="truncate">

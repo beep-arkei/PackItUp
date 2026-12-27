@@ -13,6 +13,11 @@ import { ToolButton } from '../ui/ToolButton';
 import { ContextMenu } from '../ui/ContextMenu';
 import { AssetPreviewChip } from './AssetPreviewChip';
 import { CloneAssetModal, type CloneSelectionPayload } from '../modals/CloneAssetModal';
+import { BatchAudioMixerModal } from '../modals/BatchAudioMixerModal';
+import { DirectoryDropModal } from '../modals/DirectoryDropModal';
+import { encodePngRgba } from '../../core/pngCodec';
+import { resampleRgbaNearest } from '../../core/pngCodec';
+import { decodePngRgba } from '../../core/pngCodec';
 
 const STATUS_COLOR: Record<AssetStatus, string> = {
   vanilla: 'var(--status-vanilla)',
@@ -68,12 +73,14 @@ function buildFolderTree(assets: AssetEntry[]): FolderNode {
 
 export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
   const {
+    isDesktop,
     activeProject,
     assets,
     activePath,
     setActivePath,
     selectedPaths,
     toggleSelectPath,
+    setSelectedPaths,
     clearSelection,
     setBatchGradingActive,
     navMode,
@@ -85,6 +92,9 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
     setAssetStatuses,
     resetAssetToVanilla,
     saveAssetEdit,
+    applyBatchEdits,
+    revealAssetInExplorer,
+    reloadFromDisk,
     soundIndexSummary,
     loadVanillaSoundsFromFolder,
     pushToast,
@@ -102,7 +112,22 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
   const [renderLimit, setRenderLimit] = useState(180);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; asset: AssetEntry } | null>(null);
   const [cloneTargetPath, setCloneTargetPath] = useState<string | null>(null);
+  const [batchCloneTargets, setBatchCloneTargets] = useState<string[] | null>(null);
+  const [showBatchMixer, setShowBatchMixer] = useState(false);
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+  const [dirDropState, setDirDropState] = useState<{ folderPath: string; files: File[] } | null>(null);
+  const lastAnchorPathRef = useRef<string | null>(null);
   const assetsFolderRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && selectedPaths.size > 0) {
+        clearSelection();
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [selectedPaths.size, clearSelection]);
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -116,6 +141,31 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
   }, [ctxMenu]);
 
   const handleNavCloneApply = async (payload: CloneSelectionPayload) => {
+    if (batchCloneTargets && batchCloneTargets.length > 0) {
+      const updates: { path: string; data: ArrayBuffer; mimeType: string; markStatus: 'completed' | 'wip' }[] = [];
+      const isPng = payload.mimeType === 'image/png' || payload.sourcePath.toLowerCase().endsWith('.png');
+      const srcPng = isPng ? await decodePngRgba(payload.data) : null;
+      for (const target of batchCloneTargets) {
+        let outData = payload.data.slice(0);
+        if (srcPng) {
+          const targetEntry = assets.find((a) => a.path === target);
+          if (targetEntry?.width && targetEntry?.height && (targetEntry.width !== srcPng.width || targetEntry.height !== srcPng.height)) {
+            const resized = resampleRgbaNearest(srcPng.data, srcPng.width, srcPng.height, targetEntry.width, targetEntry.height);
+            outData = await encodePngRgba(targetEntry.width, targetEntry.height, resized);
+          }
+        }
+        updates.push({
+          path: target,
+          data: outData,
+          mimeType: payload.mimeType,
+          markStatus: payload.action === 'save-now' ? 'completed' : 'wip',
+        });
+      }
+      await applyBatchEdits(updates, [], `Batch Clone ${updates.length} File(s)`);
+      pushToast(`Cloned ${payload.sourcePath.split('/').pop()} → ${updates.length} selected file(s).`, 'success');
+      setBatchCloneTargets(null);
+      return;
+    }
     if (!cloneTargetPath) return;
     await saveAssetEdit(cloneTargetPath, payload.data, {
       markStatus: payload.action === 'save-now' ? 'completed' : 'wip',
@@ -192,8 +242,27 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
     return (
       <div
         key={asset.path}
-        onClick={() => {
+        onClick={(e) => {
           setBatchGradingActive(false);
+          if (e.shiftKey && lastAnchorPathRef.current) {
+            const list = filteredAssets.map((a) => a.path);
+            const aIdx = list.indexOf(lastAnchorPathRef.current);
+            const bIdx = list.indexOf(asset.path);
+            if (aIdx >= 0 && bIdx >= 0) {
+              const lo = Math.min(aIdx, bIdx);
+              const hi = Math.max(aIdx, bIdx);
+              const next = new Set(selectedPaths);
+              for (let i = lo; i <= hi; i++) next.add(list[i]);
+              setSelectedPaths(next);
+              return;
+            }
+          }
+          if (e.ctrlKey || e.metaKey) {
+            lastAnchorPathRef.current = asset.path;
+            toggleSelectPath(asset.path, true);
+            return;
+          }
+          lastAnchorPathRef.current = asset.path;
           setActivePath(asset.path);
         }}
         onContextMenu={(e) => {
@@ -419,7 +488,30 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
             <div key={folder.fullPath}>
               <div
                 onClick={() => toggleExpand(folder.fullPath)}
-                className="h-6 pr-2 flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                onDragOver={(e) => {
+                  if (!e.dataTransfer.types.includes('Files')) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (dragOverFolder !== folder.fullPath) setDragOverFolder(folder.fullPath);
+                }}
+                onDragLeave={() => {
+                  if (dragOverFolder === folder.fullPath) setDragOverFolder(null);
+                }}
+                onDrop={(e) => {
+                  if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverFolder(null);
+                  setDirDropState({
+                    folderPath: folder.fullPath,
+                    files: Array.from(e.dataTransfer.files),
+                  });
+                }}
+                className={`h-6 pr-2 flex items-center gap-1 text-[11px] cursor-pointer ${
+                  dragOverFolder === folder.fullPath
+                    ? 'bg-[var(--accent-muted)] text-[var(--accent)] ring-1 ring-inset ring-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
                 style={{ paddingLeft: `${8 + depth * 12}px` }}
               >
                 <PixelIcon
@@ -504,6 +596,11 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
   };
 
   const selectedTextures = Array.from(selectedPaths).filter((p) => p.toLowerCase().endsWith('.png'));
+  const selectedAudio = Array.from(selectedPaths).filter((p) => p.toLowerCase().endsWith('.ogg'));
+  const allSameCloneType =
+    selectedPaths.size >= 2 &&
+    (selectedTextures.length === selectedPaths.size || selectedAudio.length === selectedPaths.size);
+  const allSelectedAudio = selectedPaths.size >= 2 && selectedAudio.length === selectedPaths.size;
 
   const renderListBody = (list: AssetEntry[]) => {
     if (navMode === 'explorer') {
@@ -657,6 +754,17 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
           >
             <PixelIcon name="filter" size={16} />
           </ToolButton>
+          {isDesktop && (
+            <ToolButton
+              size="xs"
+              variant="ghost"
+              title="Reload External Changes from Disk (Ctrl+R)"
+              onClick={() => void reloadFromDisk()}
+              className="w-6 px-0"
+            >
+              <PixelIcon name="refresh" size={16} />
+            </ToolButton>
+          )}
           <ToolButton
             size="xs"
             variant="ghost"
@@ -821,6 +929,27 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
                 Batch Values
               </ToolButton>
             )}
+            {allSameCloneType && (
+              <ToolButton
+                size="xs"
+                onClick={() => setBatchCloneTargets(Array.from(selectedPaths))}
+                title="Clone a single source file onto all selected files"
+              >
+                <PixelIcon name="copy" size={16} />
+                Batch Clone...
+              </ToolButton>
+            )}
+            {allSelectedAudio && (
+              <ToolButton
+                size="xs"
+                variant="primary"
+                onClick={() => setShowBatchMixer(true)}
+                title="Mix gain, pitch, speed, FX & normalize across all selected audio files"
+              >
+                <PixelIcon name="sliders" size={16} />
+                Batch Mixer
+              </ToolButton>
+            )}
           </div>
         </div>
       )}
@@ -945,7 +1074,40 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
               icon: 'copy',
               action: () => setCloneTargetPath(ctxMenu.asset.path),
             },
-            { divider: true },
+            ...(allSameCloneType && selectedPaths.has(ctxMenu.asset.path)
+              ? [
+                  {
+                    label: `Batch Clone onto ${selectedPaths.size} Selected...`,
+                    icon: 'copy' as const,
+                    action: () => setBatchCloneTargets(Array.from(selectedPaths)),
+                  },
+                ]
+              : []),
+            ...(allSelectedAudio && selectedPaths.has(ctxMenu.asset.path)
+              ? [
+                  {
+                    label: `Open Batch Audio Mixer (${selectedPaths.size})`,
+                    icon: 'sliders' as const,
+                    action: () => setShowBatchMixer(true),
+                  },
+                ]
+              : []),
+            ...(isDesktop
+              ? [
+                  { divider: true as const },
+                  {
+                    label: 'Open in Explorer',
+                    icon: 'folder' as const,
+                    action: () => void revealAssetInExplorer(ctxMenu.asset.path),
+                  },
+                  {
+                    label: 'Reload from Disk',
+                    icon: 'refresh' as const,
+                    action: () => void reloadFromDisk(ctxMenu.asset.path),
+                  },
+                ]
+              : []),
+            { divider: true as const },
             {
               label: 'Mark Completed',
               icon: 'check',
@@ -962,7 +1124,7 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
               checked: ctxMenu.asset.status === 'ignored',
               action: () => void setAssetStatuses([ctxMenu.asset.path], 'ignored'),
             },
-            { divider: true },
+            { divider: true as const },
             {
               label:
                 ctxMenu.asset.tags.mediaType === 'texture'
@@ -977,11 +1139,35 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
         />
       )}
 
-      {cloneTargetPath && (
+      {(cloneTargetPath || batchCloneTargets) && (
         <CloneAssetModal
-          targetPath={cloneTargetPath}
+          targetPath={batchCloneTargets ? batchCloneTargets[0] : cloneTargetPath!}
           onApply={handleNavCloneApply}
-          onClose={() => setCloneTargetPath(null)}
+          onClose={() => {
+            setCloneTargetPath(null);
+            setBatchCloneTargets(null);
+          }}
+        />
+      )}
+
+      {showBatchMixer && (
+        <BatchAudioMixerModal
+          paths={Array.from(selectedPaths)}
+          onClose={() => setShowBatchMixer(false)}
+        />
+      )}
+
+      {dirDropState && (
+        <DirectoryDropModal
+          folderPath={dirDropState.folderPath}
+          files={dirDropState.files}
+          folderAssets={assets
+            .map((a) => a.path)
+            .filter((p) => {
+              const dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+              return dir.toLowerCase() === dirDropState.folderPath.toLowerCase();
+            })}
+          onClose={() => setDirDropState(null)}
         />
       )}
     </aside>

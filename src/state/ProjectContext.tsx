@@ -49,6 +49,10 @@ import { loadJarFile, base64ToArrayBuffer, mimeFromPath, readPngDimensions, type
 import { buildPackMcmeta } from '../core/minecraftVersions';
 import { computeDeltaSyncPlan, loadPushSnapshot, savePushSnapshot } from '../core/deltaSync';
 import { classifyAssetPath } from '../core/assetMeta';
+import { assetPathToSoundId, inspectOggBuffer, isSoundReferencedInSoundsJson } from '../core/oggInspector';
+import { decodeMediaToAudioBuffer } from '../core/mediaAudioExtractor';
+import { renderMultiTrackAndEncodeOgg } from '../components/editors/audio/oggEncoder';
+import { createDefaultFxRack, shouldDefaultMonoForPath } from '../components/editors/audio/studioTypes';
 import type { HelpSectionId } from '../core/helpData';
 import { validateAssets } from '../core/validation';
 import {
@@ -220,6 +224,13 @@ interface ProjectContextValue {
   pushToGame: (options?: { forceFull?: boolean }) => Promise<void>;
   pushingToGame: boolean;
   lastPushSummary: string | null;
+  reloadVersion: number;
+  externalChangedPaths: string[];
+  dismissExternalChanges: () => void;
+  revealAssetInExplorer: (assetPath: string) => Promise<void>;
+  reloadFromDisk: (singlePath?: string) => Promise<void>;
+  fixAndReencodeOgg: (assetPath: string) => Promise<boolean>;
+  linkSoundInSoundsJson: (assetPath: string, eventName: string, replaceVanilla?: boolean) => Promise<boolean>;
   openExternalPackAsProject: (pack: LoadedPackData, mode: 'existing-overwrite' | 'existing-copy', jarId: string | null) => Promise<void>;
 
   // Validation & progress
@@ -244,7 +255,7 @@ const ProjectContext = createContext<ProjectContextValue | null>(null);
 export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [storageMode] = useState<StorageMode>(() => detectStorageMode());
   const isDesktop = storageMode === 'native-windows';
-  const [appVersion, setAppVersion] = useState('1.1.5');
+  const [appVersion, setAppVersion] = useState('1.1.6');
   const [webRoute, setWebRoute] = useState<'landing' | 'app'>(() => {
     if (typeof window === 'undefined') return 'landing';
     if (detectStorageMode() === 'native-windows') return 'app';
@@ -316,6 +327,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [pushingToGame, setPushingToGame] = useState(false);
   const [lastPushSummary, setLastPushSummary] = useState<string | null>(null);
+  const [reloadVersion, setReloadVersion] = useState(0);
+  const [externalChangedPaths, setExternalChangedPaths] = useState<string[]>([]);
+  const reloadFromDiskRef = useRef<(() => Promise<void>) | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus | null>(null);
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
@@ -1861,11 +1875,277 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void saveDeltaProject();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'r' && isDesktop) {
+        e.preventDefault();
+        void reloadFromDiskRef.current?.();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, activeProject, activeModal, saveDeltaProject, pushToGame]);
+  }, [screen, activeProject, activeModal, saveDeltaProject, pushToGame, isDesktop]);
+
+  const dismissExternalChanges = useCallback(() => {
+    setExternalChangedPaths([]);
+  }, []);
+
+  const revealAssetInExplorer = useCallback(
+    async (assetPath: string) => {
+      const bridge = getDesktopBridge();
+      if (!bridge || !isDesktop) {
+        pushToast('Open in Explorer is available in the PackItUp Windows desktop app.', 'info');
+        return;
+      }
+      if (!activeProject || !nativeMinecraftPath) {
+        pushToast('Connect your .minecraft folder first.', 'warning');
+        return;
+      }
+      let materializeBytes: Uint8Array | undefined;
+      const bin = await readAssetData(assetPath);
+      if (bin) {
+        materializeBytes = new Uint8Array(bin.data.slice(0));
+      }
+      const res = await bridge.revealFileInExplorer(
+        nativeMinecraftPath,
+        activeProject.name,
+        assetPath,
+        materializeBytes
+      );
+      if ('error' in res) {
+        pushToast(res.error, 'error');
+      } else if (res.materialized) {
+        pushToast(`Extracted ${assetPath.split('/').pop()} to pack folder and opened Explorer.`, 'success');
+      }
+    },
+    [isDesktop, activeProject, nativeMinecraftPath, readAssetData, pushToast]
+  );
+
+  const reloadFromDisk = useCallback(
+    async (singlePath?: string) => {
+      const bridge = getDesktopBridge();
+      if (!bridge || !isDesktop || !activeProject || !nativeMinecraftPath) {
+        pushToast('Reload from Disk requires Windows Desktop mode with a connected .minecraft folder.', 'info');
+        return;
+      }
+
+      const sha256Hex = async (buf: ArrayBuffer): Promise<string> => {
+        const digest = await crypto.subtle.digest('SHA-256', buf);
+        return Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+      };
+
+      const checkReloadedOgg = (oggPath: string, data: ArrayBuffer, soundsRaw: string | null) => {
+        const insp = inspectOggBuffer(data);
+        if (!insp.valid) {
+          pushToast(`${oggPath.split('/').pop()}: ${insp.label}. Open it to auto-repair.`, 'warning');
+          return;
+        }
+        const isVanillaKnown = jarIndex.some((j) => j.path === oggPath) || (soundIndexSummary?.entries.some((s) => s.path === oggPath) ?? false);
+        if (!isVanillaKnown && soundsRaw && !isSoundReferencedInSoundsJson(oggPath, soundsRaw)) {
+          pushToast(`Custom sound ${oggPath.split('/').pop()} is not yet linked in sounds.json.`, 'warning');
+        }
+      };
+
+      const soundsBin = await readAssetData('assets/minecraft/sounds.json');
+      const soundsRaw = soundsBin ? new TextDecoder().decode(soundsBin.data) : null;
+
+      if (singlePath) {
+        const res = await bridge.readPackFileFromDisk(nativeMinecraftPath, activeProject.name, singlePath);
+        if (!res) {
+          pushToast(`File not found on disk: ${singlePath.split('/').pop()}`, 'warning');
+          return;
+        }
+        const ab = res.data.buffer.slice(res.data.byteOffset, res.data.byteOffset + res.data.byteLength) as ArrayBuffer;
+        await saveAssetEdit(singlePath, ab, { mimeType: mimeFromPath(singlePath) });
+        if (singlePath.toLowerCase().endsWith('.ogg')) {
+          checkReloadedOgg(singlePath, ab, soundsRaw);
+        } else {
+          pushToast(`Reloaded ${singlePath.split('/').pop()} from disk.`, 'success');
+        }
+        setExternalChangedPaths((prev) => prev.filter((p) => p !== singlePath));
+        setReloadVersion((v) => v + 1);
+        return;
+      }
+
+      const knownHashes: Record<string, string> = {};
+      for (const [p, entry] of editsMap.entries()) {
+        knownHashes[p] = await sha256Hex(entry.data);
+      }
+
+      const scan = await bridge.scanExternalPackChanges(nativeMinecraftPath, activeProject.name, knownHashes);
+      if (!scan.exists) {
+        pushToast('Pack folder not pushed yet. Click "Push to Game" first.', 'info');
+        return;
+      }
+      if (scan.changed.length === 0) {
+        setExternalChangedPaths([]);
+        pushToast('No external disk changes detected.', 'info');
+        return;
+      }
+
+      const updates: BatchEditUpdate[] = [];
+      let badOggCount = 0;
+      for (const f of scan.changed) {
+        const ab = f.data.buffer.slice(f.data.byteOffset, f.data.byteOffset + f.data.byteLength) as ArrayBuffer;
+        updates.push({
+          path: f.relativePath,
+          data: ab,
+          mimeType: mimeFromPath(f.relativePath),
+          markStatus: 'wip',
+        });
+        if (f.relativePath.toLowerCase().endsWith('.ogg')) {
+          const insp = inspectOggBuffer(ab);
+          if (!insp.valid) badOggCount++;
+        }
+      }
+      await applyBatchEdits(updates, [], `Reload ${updates.length} External File(s)`);
+      setExternalChangedPaths([]);
+      setReloadVersion((v) => v + 1);
+
+      for (const f of scan.changed) {
+        if (f.relativePath.toLowerCase().endsWith('.ogg')) {
+          const ab = f.data.buffer.slice(f.data.byteOffset, f.data.byteOffset + f.data.byteLength) as ArrayBuffer;
+          checkReloadedOgg(f.relativePath, ab, soundsRaw);
+        }
+      }
+
+      pushToast(
+        `Reloaded ${updates.length} file(s) from disk${badOggCount > 0 ? ` (${badOggCount} non-Vorbis .ogg flagged)` : ''}.`,
+        badOggCount > 0 ? 'warning' : 'success'
+      );
+    },
+    [
+      isDesktop,
+      activeProject,
+      nativeMinecraftPath,
+      editsMap,
+      jarIndex,
+      soundIndexSummary,
+      readAssetData,
+      saveAssetEdit,
+      applyBatchEdits,
+      pushToast,
+    ]
+  );
+
+  reloadFromDiskRef.current = () => reloadFromDisk();
+
+  const fixAndReencodeOgg = useCallback(
+    async (assetPath: string): Promise<boolean> => {
+      try {
+        const bin = await readAssetData(assetPath);
+        if (!bin) {
+          pushToast(`Missing audio file: ${assetPath}`, 'error');
+          return false;
+        }
+        const decoded = await decodeMediaToAudioBuffer(bin.data, assetPath);
+        const oggBytes = await renderMultiTrackAndEncodeOgg(
+          [
+            {
+              id: 'repair-t1',
+              name: 'Repaired',
+              muted: false,
+              solo: false,
+              volume: 100,
+              pan: 0,
+              clips: [
+                {
+                  id: 'repair-c1',
+                  name: assetPath.split('/').pop() ?? 'audio',
+                  buffer: decoded,
+                  startSec: 0,
+                  trimStartSec: 0,
+                  trimDurationSec: decoded.duration,
+                  fadeInSec: 0,
+                  fadeOutSec: 0,
+                  speed: 1,
+                  pitchSemitones: 0,
+                  pitchCents: 0,
+                  linkPitchSpeed: false,
+                  gainPercent: 100,
+                  reversed: false,
+                },
+              ],
+            },
+          ],
+          {
+            fxRack: createDefaultFxRack(),
+            masterVolumePercent: 100,
+            outputChannels: shouldDefaultMonoForPath(assetPath) ? 1 : 2,
+            normalizePeak: false,
+            autoCrossfade: false,
+          }
+        );
+        await saveAssetEdit(assetPath, oggBytes, { mimeType: 'audio/ogg', markStatus: 'completed' });
+        setReloadVersion((v) => v + 1);
+        pushToast(`Re-encoded ${assetPath.split('/').pop()} to valid Minecraft Ogg Vorbis.`, 'success');
+        return true;
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Failed to repair audio file.', 'error');
+        return false;
+      }
+    },
+    [readAssetData, saveAssetEdit, pushToast]
+  );
+
+  const linkSoundInSoundsJson = useCallback(
+    async (assetPath: string, eventName: string, replaceVanilla = false): Promise<boolean> => {
+      const cleanEvent = eventName.trim();
+      if (!cleanEvent) {
+        pushToast('Enter a valid sound event name (e.g. entity.creeper.hurt).', 'warning');
+        return false;
+      }
+      const soundId = assetPathToSoundId(assetPath);
+      const bin = await readAssetData('assets/minecraft/sounds.json');
+      let registry: Record<string, { replace?: boolean; subtitle?: string; sounds: unknown[] }> = {};
+      if (bin) {
+        try {
+          registry = JSON.parse(new TextDecoder().decode(bin.data));
+        } catch {
+          registry = {};
+        }
+      }
+      const existing = registry[cleanEvent] ?? { sounds: [] };
+      const alreadyHas = existing.sounds.some((s) => {
+        const n = typeof s === 'string' ? s : (s as { name?: string })?.name;
+        return n?.replace(/^minecraft:/i, '').toLowerCase() === soundId;
+      });
+      if (!alreadyHas) {
+        existing.sounds = [...existing.sounds, { name: soundId, volume: 1, pitch: 1, weight: 1 }];
+      }
+      if (replaceVanilla) existing.replace = true;
+      registry[cleanEvent] = existing;
+      const pretty = JSON.stringify(registry, null, 2);
+      await saveAssetEdit('assets/minecraft/sounds.json', pretty, { mimeType: 'application/json' });
+      pushToast(`Linked "${soundId}" under ${cleanEvent} in sounds.json.`, 'success');
+      return true;
+    },
+    [readAssetData, saveAssetEdit, pushToast]
+  );
+
+  // Manage optional background fs.watch for external edits in the pushed pack folder
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge || !isDesktop) return;
+    if (!preferences.watchExternalPackChanges || !activeProject || !nativeMinecraftPath) {
+      void bridge.stopPackFolderWatch();
+      return;
+    }
+    void bridge.startPackFolderWatch(nativeMinecraftPath, activeProject.name);
+    const unsub = bridge.onExternalPackChanged((payload) => {
+      setExternalChangedPaths((prev) => {
+        const next = new Set(prev);
+        for (const p of payload.changedPaths) next.add(p);
+        return Array.from(next);
+      });
+    });
+    return () => {
+      unsub();
+      void bridge.stopPackFolderWatch();
+    };
+  }, [isDesktop, preferences.watchExternalPackChanges, activeProject?.name, nativeMinecraftPath]);
 
   const registerUndoRedo = useCallback((handlers: { undo?: () => void; redo?: () => void }) => {
     undoRedoRef.current = handlers;
@@ -1961,6 +2241,13 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pushToGame,
         pushingToGame,
         lastPushSummary,
+        reloadVersion,
+        externalChangedPaths,
+        dismissExternalChanges,
+        revealAssetInExplorer,
+        reloadFromDisk,
+        fixAndReencodeOgg,
+        linkSoundInSoundsJson,
         openExternalPackAsProject,
         issues,
         setMigrationIssues,
