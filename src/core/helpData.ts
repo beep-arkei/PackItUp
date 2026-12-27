@@ -6,7 +6,7 @@ export type HelpSectionId =
   | 'shortcuts';
 
 export interface EditorMiniGuide {
-  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'diorama' | 'font-emoji' | 'extensions' | 'pack-tools' | 'quick-tweaks' | 'release-toolkit' | 'navigation';
+  id: 'pixel' | 'pbr' | 'audio' | 'models' | 'items' | 'hud-gui' | 'paintings-equipment' | 'diorama' | 'font-emoji' | 'extensions' | 'pack-tools' | 'quick-tweaks' | 'release-toolkit' | 'media-bin' | 'navigation';
   title: string;
   shortLabel: string;
   summary: string;
@@ -19,11 +19,11 @@ export interface HelpFaqItem {
   question: string;
   answer: string;
   keywords: string[];
-  action?: 'open-roadmap' | 'open-validation';
+  action?: 'open-validation';
   actionLabel?: string;
 }
 
-export type ShortcutScope = 'Global' | 'Pixel Studio' | 'Audio Splicer' | 'Live Reload';
+export type ShortcutScope = 'Global' | 'Pixel Studio' | 'Audio Splicer' | 'Media Bin' | 'Live Reload';
 
 export interface HelpShortcutItem {
   keys: string[];
@@ -226,6 +226,21 @@ export const EDITOR_MINI_GUIDES: EditorMiniGuide[] = [
     keywords: ['ctm', 'connected', 'textures', 'continuity', 'optifine', 'etf', 'random mobs', 'nametag', 'properties', 'emissive', '_e.png', 'glow', '47', 'compact'],
   },
   {
+    id: 'media-bin',
+    title: 'Media Bin & Sub-Clipper',
+    shortLabel: 'Media Bin',
+    summary:
+      'Clipchamp-style dockable staging bin for temporary images, audio, and video clips—never exported into your Minecraft resource pack.',
+    points: [
+      'Tabbed by default in the Left Dock alongside Asset Explorer (ASSET EXPLORER | MEDIA BIN) and draggable to Right, Bottom, or a floating window. Toggle via View → Panel: Media Bin.',
+      'Switch between Project Bin (scoped to the open pack) and Global Bin (shared across all packs). Import via button, drag-and-drop from Windows Explorer, or Ctrl+V paste when focused.',
+      'Zero bloat: Windows .exe stores lightweight disk path references (0 MB RAM, with Missing File · Relink detection if moved). Web mode uses an isolated IndexedDB store (packitup_media_bin) with a Clear button.',
+      'Click any audio or video item to audition in the inline mini-player, drag [I] / [O] trim handles (or press I / O), save reusable Sub-Clips, or drag the slice directly into the Audio Studio timeline (videos auto-extract audio via Web Audio or FFmpeg).',
+      'Drag Media Bin images directly onto Pixel Art Studio, Painting Studio, Title Screen Studio, Font & Emoji Studio, or onto any individual .png / .ogg row in Asset Explorer.',
+    ],
+    keywords: ['media bin', 'temp', 'temporary', 'staging', 'sub-clip', 'subclip', 'trim', 'in out', 'mark in', 'mark out', 'video', 'vid', 'sfx', 'drag', 'drop', 'relink', 'global bin', 'project bin', 'clipchamp'],
+  },
+  {
     id: 'navigation',
     title: 'Navigation & Progress Tracking',
     shortLabel: 'Navigation',
@@ -277,10 +292,8 @@ export const HELP_FAQS: HelpFaqItem[] = [
     id: 'mob-models',
     question: "Why can't I edit 3D mob models yet?",
     answer:
-      'Vanilla Minecraft: Java Edition does not natively support custom entity geometry in standard resource packs—custom mob shapes require OptiFine or Entity Model Features (EMF) .jem/.jpm files. Support for a dedicated .jem 3D Custom Mob Model Editor is planned as Milestone 01 on our Roadmap.',
-    keywords: ['mob', 'entity', '3d', 'model', 'jem', 'optifine', 'emf', 'roadmap', 'custom'],
-    action: 'open-roadmap',
-    actionLabel: 'View Roadmap',
+      'Vanilla Minecraft: Java Edition does not natively support custom entity geometry in standard resource packs—custom mob shapes require OptiFine or Entity Model Features (EMF) .jem/.jpm files. You can still preview and edit mob textures, emissive overlays, and random/nametag mob variants inside PackItUp.',
+    keywords: ['mob', 'entity', '3d', 'model', 'jem', 'optifine', 'emf', 'custom'],
   },
   {
     id: 'live-reload-safe',
@@ -366,6 +379,10 @@ export const HELP_SHORTCUTS: HelpShortcutItem[] = [
   { keys: ['Shift', 'Del'], action: 'Ripple delete selected clip', scope: 'Audio Splicer' },
   { keys: ['Shift', 'Drag'], action: 'Select quiet noise region on waveform', scope: 'Audio Splicer' },
   { keys: ['Ctrl', 'Z'], action: 'Undo audio splice or cleanup commit', scope: 'Audio Splicer' },
+  { keys: ['Space'], action: 'Play / Pause selected clip in inline mini-player', scope: 'Media Bin' },
+  { keys: ['I'], action: 'Mark In trim point at playhead', scope: 'Media Bin' },
+  { keys: ['O'], action: 'Mark Out trim point at playhead', scope: 'Media Bin' },
+  { keys: ['Ctrl', 'V'], action: 'Paste image/audio/video into focused Media Bin', scope: 'Media Bin' },
   { keys: ['Ctrl', 'Alt', '='], action: 'Zoom UI scale in (or Ctrl+= outside canvas)', scope: 'Global' },
   { keys: ['Ctrl', 'Alt', '-'], action: 'Zoom UI scale out (or Ctrl+- outside canvas)', scope: 'Global' },
   { keys: ['Ctrl', 'Alt', '0'], action: 'Reset UI scale to 100%', scope: 'Global' },

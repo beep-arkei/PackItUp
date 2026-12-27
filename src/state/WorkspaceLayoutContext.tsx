@@ -25,6 +25,11 @@ interface WorkspaceLayoutContextValue {
   layout: WorkspaceLayoutState;
   mountedPanels: Set<DockPanelId>;
   panelTitles: Record<DockPanelId, string>;
+  panelBadges: Partial<Record<DockPanelId, number>>;
+  setPanelBadge: (id: DockPanelId, count: number) => void;
+  isPanelVisible: (id: DockPanelId) => boolean;
+  togglePanelVisible: (id: DockPanelId) => void;
+  focusPanel: (id: DockPanelId) => void;
   draggingPanelId: DockPanelId | null;
   setDraggingPanelId: (id: DockPanelId | null) => void;
   registerPanel: (id: DockPanelId, title: string) => void;
@@ -51,6 +56,7 @@ interface WorkspaceLayoutContextValue {
 
 const DEFAULT_TITLES: Record<DockPanelId, string> = {
   explorer: 'Asset Explorer',
+  'media-bin': 'Media Bin',
   color: 'Color',
   layers: 'Layers',
   preview3d: '3D Preview',
@@ -78,6 +84,7 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
   const [layout, setLayout] = useState<WorkspaceLayoutState>(loadInitialLayout);
   const [mountedPanels, setMountedPanels] = useState<Set<DockPanelId>>(() => new Set());
   const [panelTitles, setPanelTitles] = useState<Record<DockPanelId, string>>(DEFAULT_TITLES);
+  const [panelBadges, setPanelBadges] = useState<Partial<Record<DockPanelId, number>>>({});
   const [draggingPanelId, setDraggingPanelId] = useState<DockPanelId | null>(null);
   const [slotVersion, setSlotVersion] = useState(0);
   const slotsRef = useRef<Map<DockPanelId, HTMLElement>>(new Map());
@@ -220,6 +227,68 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
     setLayout(createPresetLayout(preset));
   }, []);
 
+  const setPanelBadge = useCallback((id: DockPanelId, count: number) => {
+    setPanelBadges((prev) => {
+      const normalized = count > 0 ? Math.round(count) : 0;
+      if ((prev[id] ?? 0) === normalized) return prev;
+      return { ...prev, [id]: normalized };
+    });
+  }, []);
+
+  const isPanelVisible = useCallback(
+    (id: DockPanelId) => !layout.hiddenPanels.includes(id),
+    [layout.hiddenPanels]
+  );
+
+  const togglePanelVisible = useCallback((id: DockPanelId) => {
+    setLayout((prev) => {
+      const isHidden = prev.hiddenPanels.includes(id);
+      if (isHidden) {
+        const cfg = prev.panels[id];
+        return {
+          ...prev,
+          hiddenPanels: prev.hiddenPanels.filter((p) => p !== id),
+          panels: {
+            ...prev.panels,
+            [id]: { ...cfg, collapsed: false },
+          },
+          activeTabByGroup: cfg.tabGroup
+            ? { ...prev.activeTabByGroup, [cfg.tabGroup]: id }
+            : prev.activeTabByGroup,
+          zOrder:
+            cfg.zone === 'floating'
+              ? [...prev.zOrder.filter((p) => p !== id), id]
+              : prev.zOrder,
+        };
+      }
+      return {
+        ...prev,
+        hiddenPanels: [...prev.hiddenPanels, id],
+      };
+    });
+  }, []);
+
+  const focusPanel = useCallback((id: DockPanelId) => {
+    setLayout((prev) => {
+      const cfg = prev.panels[id];
+      return {
+        ...prev,
+        hiddenPanels: prev.hiddenPanels.filter((p) => p !== id),
+        panels: {
+          ...prev.panels,
+          [id]: { ...cfg, collapsed: false },
+        },
+        activeTabByGroup: cfg.tabGroup
+          ? { ...prev.activeTabByGroup, [cfg.tabGroup]: id }
+          : prev.activeTabByGroup,
+        zOrder:
+          cfg.zone === 'floating'
+            ? [...prev.zOrder.filter((p) => p !== id), id]
+            : prev.zOrder,
+      };
+    });
+  }, []);
+
   const resetLayout = useCallback(() => {
     setLayout(createPresetLayout('default'));
   }, []);
@@ -229,6 +298,11 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
       layout,
       mountedPanels,
       panelTitles,
+      panelBadges,
+      setPanelBadge,
+      isPanelVisible,
+      togglePanelVisible,
+      focusPanel,
       draggingPanelId,
       setDraggingPanelId,
       registerPanel,
@@ -256,6 +330,11 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
       layout,
       mountedPanels,
       panelTitles,
+      panelBadges,
+      setPanelBadge,
+      isPanelVisible,
+      togglePanelVisible,
+      focusPanel,
       draggingPanelId,
       registerPanel,
       unregisterPanel,

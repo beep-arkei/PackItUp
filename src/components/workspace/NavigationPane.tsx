@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../state/ProjectContext';
+import { useMediaBin } from '../../state/MediaBinContext';
+import { hasMediaBinDrag, parseMediaBinDrag } from '../../core/mediaBin';
 import { buildDynamicTree, buildSubjectGroups, type VirtualTreeNode } from '../../core/assetMeta';
 import { TITLE_SCREEN_STUDIO_PATH } from '../../core/titleScreen';
 import { HUD_GUI_STUDIO_PATH } from '../../core/hudGui';
@@ -116,6 +118,8 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
   const [showBatchMixer, setShowBatchMixer] = useState(false);
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
   const [dirDropState, setDirDropState] = useState<{ folderPath: string; files: File[] } | null>(null);
+  const { getItemById, dispatchToActiveEditor } = useMediaBin();
+  const [dragOverFile, setDragOverFile] = useState<string | null>(null);
   const lastAnchorPathRef = useRef<string | null>(null);
   const assetsFolderRef = useRef<HTMLInputElement>(null);
 
@@ -270,10 +274,64 @@ export const NavigationPane: React.FC<{ width?: number }> = ({ width }) => {
           e.stopPropagation();
           setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 200), y: Math.min(e.clientY, window.innerHeight - 210), asset });
         }}
+        onDragOver={(e) => {
+          if (!hasMediaBinDrag(e.dataTransfer)) return;
+          const lower = asset.path.toLowerCase();
+          if (
+            !lower.endsWith('.png') &&
+            !lower.endsWith('.ogg') &&
+            !lower.endsWith('.wav') &&
+            !lower.endsWith('.mp3') &&
+            !lower.endsWith('.flac')
+          ) {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          if (dragOverFile !== asset.path) setDragOverFile(asset.path);
+        }}
+        onDragLeave={() => {
+          if (dragOverFile === asset.path) setDragOverFile(null);
+        }}
+        onDrop={(e) => {
+          const payload = parseMediaBinDrag(e.dataTransfer);
+          if (!payload) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setDragOverFile(null);
+          const item = getItemById(payload.itemId);
+          if (!item) return;
+          const lower = asset.path.toLowerCase();
+          const isTargetPng = lower.endsWith('.png');
+          const isTargetAudio =
+            lower.endsWith('.ogg') ||
+            lower.endsWith('.wav') ||
+            lower.endsWith('.mp3') ||
+            lower.endsWith('.flac');
+          if (isTargetPng && item.kind === 'image') {
+            setActivePath(asset.path);
+            dispatchToActiveEditor(item.id, { mode: 'default', targetPath: asset.path });
+          } else if (isTargetAudio && (item.kind === 'audio' || item.kind === 'video')) {
+            setActivePath(asset.path);
+            dispatchToActiveEditor(item.id, {
+              mode: payload.useSlice ? 'slice' : 'default',
+              inSec: payload.inSec,
+              outSec: payload.outSec,
+              targetPath: asset.path,
+            });
+          } else {
+            pushToast(
+              `Cannot map ${item.kind} "${item.name}" onto ${fileName}.`,
+              'warning'
+            );
+          }
+        }}
         className={`h-7 pr-2 flex items-center gap-1.5 text-[11px] cursor-pointer select-none transition-colors duration-75 ${
-          isActive
-            ? 'bg-[var(--accent-muted)] text-[var(--text-primary)]'
-            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+          dragOverFile === asset.path
+            ? 'bg-[var(--accent-muted)] text-[var(--accent)] ring-1 ring-inset ring-[var(--accent)]'
+            : isActive
+              ? 'bg-[var(--accent-muted)] text-[var(--text-primary)]'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
         }`}
         style={{
           paddingLeft: `${8 + indent * 12}px`,

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webFrame, webUtils, type IpcRendererEvent } from 'electron';
 import type {
   ExternalPackWatchPayload,
   NativeDeltaSyncOptions,
@@ -86,6 +86,18 @@ const bridge: PackItUpDesktopBridge = {
   },
   extractAudioWithFfmpeg: (fileName: string, bytes: Uint8Array) =>
     ipcRenderer.invoke('packitup:extract-audio-ffmpeg', fileName, bytes),
+  getPathForFile: (file: File) => {
+    try {
+      return webUtils.getPathForFile(file) || '';
+    } catch {
+      return '';
+    }
+  },
+  pickMediaFilesDialog: () => ipcRenderer.invoke('packitup:pick-media-files'),
+  relinkMediaFileDialog: (defaultName?: string) =>
+    ipcRenderer.invoke('packitup:relink-media-file', defaultName),
+  statFile: (fullPath: string) => ipcRenderer.invoke('packitup:stat-file', fullPath),
+  revealAbsolutePath: (fullPath: string) => ipcRenderer.invoke('packitup:reveal-abs-path', fullPath),
   setZoomFactor: (factor: number) => {
     const clamped = Math.max(0.8, Math.min(1.5, Number.isFinite(factor) ? factor : 1));
     webFrame.setZoomFactor(clamped);

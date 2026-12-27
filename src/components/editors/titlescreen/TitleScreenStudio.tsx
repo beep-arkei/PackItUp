@@ -12,6 +12,8 @@ import { MC_COLOR_CODES, MC_FORMAT_CODES } from '../../../core/minecraftText';
 import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import { useResizableSplit } from '../../../core/useResizableSplit';
 import { useProject } from '../../../state/ProjectContext';
+import { useMediaBin } from '../../../state/MediaBinContext';
+import { hasMediaBinDrag, parseMediaBinDrag } from '../../../core/mediaBin';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
@@ -565,8 +567,75 @@ export const TitleScreenStudio: React.FC = () => {
         },
       ];
 
+  const { getItemById, resolveItemBytes, pendingEditorAction, consumeEditorAction } = useMediaBin();
+  const [stageDragOver, setStageDragOver] = useState(false);
+
+  const applyMediaBinImageToTitle = useCallback(
+    async (itemId: string) => {
+      const item = getItemById(itemId);
+      if (!item || item.kind !== 'image') {
+        if (item) pushToast('Drop an image from Media Bin onto the Title Screen Studio.', 'warning');
+        return;
+      }
+      const bytes = await resolveItemBytes(item);
+      if (!bytes) return;
+      try {
+        const targetPath =
+          tab === 'loading'
+            ? TITLE_SCREEN_PATHS.loadingLogo
+            : tab === 'logo'
+              ? TITLE_SCREEN_PATHS.logo
+              : TITLE_SCREEN_PATHS.logo;
+        const canvas = await decodeBufferToCanvas(bytes, item.mimeType || 'image/png');
+        const vanBin = await readVanillaAssetData(targetPath);
+        setPixelizeTarget({
+          path: targetPath,
+          sourceCanvas: canvas,
+          existingCanvas: null,
+          vanillaDims:
+            vanBin?.width && vanBin?.height
+              ? { width: vanBin.width, height: vanBin.height }
+              : null,
+        });
+      } catch {
+        pushToast(`Could not decode "${item.name}".`, 'error');
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [getItemById, resolveItemBytes, tab, readVanillaAssetData, pushToast]
+  );
+
+  useEffect(() => {
+    if (!pendingEditorAction) return;
+    const item = getItemById(pendingEditorAction.itemId);
+    if (!item || item.kind !== 'image') return;
+    const act = pendingEditorAction;
+    consumeEditorAction(act.seq);
+    void applyMediaBinImageToTitle(act.itemId);
+  }, [pendingEditorAction, getItemById, consumeEditorAction, applyMediaBinImageToTitle]);
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]">
+    <div
+      className={`relative flex-1 min-h-0 flex flex-col bg-[var(--bg-app)] ${
+        stageDragOver ? 'ring-2 ring-inset ring-[var(--accent)]' : ''
+      }`}
+      onDragOver={(e) => {
+        if (!hasMediaBinDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        setStageDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setStageDragOver(false);
+      }}
+      onDrop={(e) => {
+        const payload = parseMediaBinDrag(e.dataTransfer);
+        if (!payload) return;
+        e.preventDefault();
+        setStageDragOver(false);
+        void applyMediaBinImageToTitle(payload.itemId);
+      }}
+    >
       <input
         ref={logoUploadRef}
         type="file"

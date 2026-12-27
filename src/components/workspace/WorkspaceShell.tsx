@@ -3,6 +3,7 @@ import { useProject } from '../../state/ProjectContext';
 import { TopMenuBar } from './TopMenuBar';
 import { StatusBar } from './StatusBar';
 import { NavigationPane } from './NavigationPane';
+import { MediaBinPanel } from './MediaBinPanel';
 import { DockablePanel } from './DockablePanel';
 import { DockZoneContainer, FloatingDockLayer } from './DockZoneContainer';
 import { RelatedFilesPanel } from './RelatedFilesPanel';
@@ -62,7 +63,9 @@ export const WorkspaceShell: React.FC = () => {
   const jarInputRef = useRef<HTMLInputElement>(null);
 
   const hasZonePanels = (z: 'left' | 'right' | 'bottom') =>
-    Array.from(mountedPanels).some((id) => layout.panels[id].zone === z);
+    Array.from(mountedPanels).some(
+      (id) => layout.panels[id].zone === z && !layout.hiddenPanels.includes(id)
+    );
 
   const showLeftDock = hasZonePanels('left') || draggingPanelId !== null;
   const showRightDock = hasZonePanels('right') || draggingPanelId !== null;
@@ -224,9 +227,12 @@ export const WorkspaceShell: React.FC = () => {
 
       <TopMenuBar />
 
-      {/* Register Asset Explorer as a live dockable panel */}
+      {/* Register Asset Explorer & Media Bin as live dockable panels (default left tab group) */}
       <DockablePanel id="explorer" title="Asset Explorer">
         <NavigationPane />
+      </DockablePanel>
+      <DockablePanel id="media-bin" title="Media Bin">
+        <MediaBinPanel />
       </DockablePanel>
 
       {/* Register Related Files panel (default bottom-right) for real project assets */}

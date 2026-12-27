@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../../state/ProjectContext';
+import { useMediaBin } from '../../../state/MediaBinContext';
+import { hasMediaBinDrag, parseMediaBinDrag } from '../../../core/mediaBin';
 import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import { useResizableSplit } from '../../../core/useResizableSplit';
 import {
@@ -548,6 +550,29 @@ export const FontEmojiStudio: React.FC<{ initialFontPath?: string }> = ({ initia
     updateProvider(selectedProviderIdx, { chars: nextRows });
   };
 
+  const { getItemById, resolveItemBlob, pendingEditorAction, consumeEditorAction } = useMediaBin();
+  const [fontDropActive, setFontDropActive] = useState(false);
+
+  // Consume Media Bin image dispatches into the Font & Emoji Studio bitmap glyph builder
+  useEffect(() => {
+    if (!pendingEditorAction) return;
+    const item = getItemById(pendingEditorAction.itemId);
+    if (!item || item.kind !== 'image') return;
+    const act = pendingEditorAction;
+    consumeEditorAction(act.seq);
+    void (async () => {
+      if (tab !== 'bitmap' || !activeBitmap) {
+        pushToast('Switch to the Bitmap Glyphs tab and select a provider first.', 'warning');
+        return;
+      }
+      const blob = await resolveItemBlob(item);
+      if (!blob) return;
+      const file = new File([blob], item.originalFileName, { type: item.mimeType || 'image/png' });
+      await handleGlyphImageFile(file);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingEditorAction, getItemById, resolveItemBlob, consumeEditorAction, tab]);
+
   const handleResizeGrid = (newCols: number, newRows: number) => {
     if (!activeBitmap || selectedProviderIdx < 0) return;
     const safeC = Math.max(1, Math.min(16, newCols));
@@ -759,8 +784,38 @@ export const FontEmojiStudio: React.FC<{ initialFontPath?: string }> = ({ initia
 
   return (
     <div
-      className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]"
+      className={`flex-1 min-h-0 flex flex-col bg-[var(--bg-app)] ${
+        fontDropActive ? 'ring-2 ring-inset ring-[var(--accent)]' : ''
+      }`}
       onPaste={handlePaste}
+      onDragOver={(e) => {
+        if (!hasMediaBinDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        setFontDropActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setFontDropActive(false);
+      }}
+      onDrop={async (e) => {
+        const payload = parseMediaBinDrag(e.dataTransfer);
+        if (!payload) return;
+        e.preventDefault();
+        setFontDropActive(false);
+        const item = getItemById(payload.itemId);
+        if (!item || item.kind !== 'image') {
+          if (item) pushToast('Drop an image from Media Bin to import a bitmap glyph.', 'warning');
+          return;
+        }
+        if (tab !== 'bitmap' || !activeBitmap) {
+          pushToast('Switch to the Bitmap Glyphs tab and select a provider first.', 'warning');
+          return;
+        }
+        const blob = await resolveItemBlob(item);
+        if (!blob) return;
+        const file = new File([blob], item.originalFileName, { type: item.mimeType || 'image/png' });
+        await handleGlyphImageFile(file);
+      }}
     >
       {/* Hidden File Inputs */}
       <input

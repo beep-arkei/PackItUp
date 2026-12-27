@@ -14,6 +14,10 @@ describe('workspaceLayout reducers & persistence', () => {
   it('builds valid default, wide-canvas, and 3d-focus presets', () => {
     const def = createPresetLayout('default');
     expect(def.panels.explorer.zone).toBe('left');
+    expect(def.panels['media-bin'].zone).toBe('left');
+    expect(def.panels.explorer.tabGroup).toBe('left-nav');
+    expect(def.panels['media-bin'].tabGroup).toBe('left-nav');
+    expect(def.activeTabByGroup['left-nav']).toBe('explorer');
     expect(def.panels.color.zone).toBe('right');
     expect(def.panels.layers.zone).toBe('right');
     expect(def.panels.preview3d.zone).toBe('bottom');
@@ -71,8 +75,29 @@ describe('workspaceLayout reducers & persistence', () => {
     expect(sanitized.rightWidth).toBe(MIN_RIGHT_WIDTH);
     expect(sanitized.bottomHeight).toBe(180);
     expect(sanitized.panels.explorer.zone).toBe('left');
+    expect(sanitized.panels.explorer.tabGroup).toBe('left-nav');
+    expect(sanitized.panels['media-bin'].zone).toBe('left');
+    expect(sanitized.panels['media-bin'].tabGroup).toBe('left-nav');
+    expect(sanitized.activeTabByGroup['left-nav']).toBe('explorer');
+    expect(sanitized.hiddenPanels).toEqual([]);
     expect(sanitized.panels['related-files'].zone).toBe('right');
     expect(sanitized.panels['item-preview3d'].zone).toBe('right');
     expect(sanitized.panels['model-inspector'].zone).toBe('right');
+  });
+
+  it('migrates legacy saved layouts without media-bin and preserves valid hiddenPanels', () => {
+    const legacy = sanitizeWorkspaceLayout({
+      leftWidth: 280,
+      rightWidth: 304,
+      bottomHeight: 265,
+      panels: {
+        explorer: { zone: 'left', order: 0, collapsed: false, tabGroup: null, weight: 1 },
+      },
+      hiddenPanels: ['media-bin', 'nonexistent-panel'],
+    });
+    expect(legacy.panels.explorer.tabGroup).toBe('left-nav');
+    expect(legacy.panels['media-bin'].tabGroup).toBe('left-nav');
+    expect(legacy.activeTabByGroup['left-nav']).toBe('explorer');
+    expect(legacy.hiddenPanels).toEqual(['media-bin']);
   });
 });

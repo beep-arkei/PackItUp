@@ -246,10 +246,8 @@ export const HelpCenterModal: React.FC = () => {
     });
   };
 
-  const handleFaqAction = (action?: 'open-roadmap' | 'open-validation') => {
-    if (action === 'open-roadmap') {
-      setActiveModal('roadmap');
-    } else if (action === 'open-validation') {
+  const handleFaqAction = (action?: 'open-validation') => {
+    if (action === 'open-validation') {
       setNavMode('issues');
       setActiveModal(null);
     }

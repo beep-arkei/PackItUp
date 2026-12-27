@@ -1,5 +1,6 @@
 export type DockPanelId =
   | 'explorer'
+  | 'media-bin'
   | 'color'
   | 'layers'
   | 'preview3d'
@@ -37,6 +38,7 @@ export interface WorkspaceLayoutState {
   bottomHeight: number;
   panels: Record<DockPanelId, DockPanelLayout>;
   activeTabByGroup: Record<string, DockPanelId>;
+  hiddenPanels: DockPanelId[];
   zOrder: DockPanelId[];
 }
 
@@ -51,6 +53,7 @@ export const MAX_BOTTOM_HEIGHT = 640;
 
 export const ALL_DOCK_PANEL_IDS: DockPanelId[] = [
   'explorer',
+  'media-bin',
   'color',
   'layers',
   'preview3d',
@@ -66,6 +69,16 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutState {
+  const mediaBinDefault: DockPanelLayout = {
+    zone: 'left',
+    order: 1,
+    collapsed: false,
+    tabGroup: 'left-nav',
+    weight: 1,
+    floatRect: { x: 110, y: 110, w: 320, h: 500 },
+    lastDockedZone: 'left',
+  };
+
   if (preset === 'wide-canvas') {
     return {
       leftWidth: 248,
@@ -76,11 +89,12 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
           zone: 'left',
           order: 0,
           collapsed: false,
-          tabGroup: null,
+          tabGroup: 'left-nav',
           weight: 1,
           floatRect: { x: 80, y: 80, w: 300, h: 460 },
           lastDockedZone: 'left',
         },
+        'media-bin': mediaBinDefault,
         color: {
           zone: 'right',
           order: 0,
@@ -154,7 +168,8 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
           lastDockedZone: 'right',
         },
       },
-      activeTabByGroup: { 'right-stack': 'color' },
+      activeTabByGroup: { 'left-nav': 'explorer', 'right-stack': 'color' },
+      hiddenPanels: [],
       zOrder: [...ALL_DOCK_PANEL_IDS],
     };
   }
@@ -169,11 +184,12 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
           zone: 'left',
           order: 0,
           collapsed: false,
-          tabGroup: null,
+          tabGroup: 'left-nav',
           weight: 1,
           floatRect: { x: 80, y: 80, w: 300, h: 460 },
           lastDockedZone: 'left',
         },
+        'media-bin': mediaBinDefault,
         color: {
           zone: 'bottom',
           order: 0,
@@ -247,7 +263,8 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
           lastDockedZone: 'right',
         },
       },
-      activeTabByGroup: {},
+      activeTabByGroup: { 'left-nav': 'explorer' },
+      hiddenPanels: [],
       zOrder: [...ALL_DOCK_PANEL_IDS],
     };
   }
@@ -262,11 +279,12 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
         zone: 'left',
         order: 0,
         collapsed: false,
-        tabGroup: null,
+        tabGroup: 'left-nav',
         weight: 1,
         floatRect: { x: 80, y: 80, w: 300, h: 460 },
         lastDockedZone: 'left',
       },
+      'media-bin': mediaBinDefault,
       color: {
         zone: 'right',
         order: 0,
@@ -340,7 +358,8 @@ export function createPresetLayout(preset: WorkspacePresetId): WorkspaceLayoutSt
         lastDockedZone: 'right',
       },
     },
-    activeTabByGroup: {},
+    activeTabByGroup: { 'left-nav': 'explorer' },
+    hiddenPanels: [],
     zOrder: [...ALL_DOCK_PANEL_IDS],
   };
 }
@@ -350,10 +369,13 @@ export function sanitizeWorkspaceLayout(raw: unknown): WorkspaceLayoutState {
   if (!raw || typeof raw !== 'object') return def;
   const obj = raw as Partial<WorkspaceLayoutState>;
 
+  const rawPanels = obj.panels && typeof obj.panels === 'object' ? obj.panels : undefined;
+  const hadMediaBin = Boolean(rawPanels && Object.prototype.hasOwnProperty.call(rawPanels, 'media-bin'));
+
   const panels = { ...def.panels };
-  if (obj.panels && typeof obj.panels === 'object') {
+  if (rawPanels) {
     for (const id of ALL_DOCK_PANEL_IDS) {
-      const p = obj.panels[id];
+      const p = rawPanels[id];
       if (!p || typeof p !== 'object') continue;
       const zone: DockZone =
         p.zone === 'left' || p.zone === 'right' || p.zone === 'bottom' || p.zone === 'floating'
@@ -381,15 +403,39 @@ export function sanitizeWorkspaceLayout(raw: unknown): WorkspaceLayoutState {
     }
   }
 
+  const activeTabByGroup: Record<string, DockPanelId> =
+    obj.activeTabByGroup && typeof obj.activeTabByGroup === 'object'
+      ? { ...obj.activeTabByGroup }
+      : { ...def.activeTabByGroup };
+
+  // Backward-compatible migration: legacy saved layouts lacked 'media-bin'
+  if (!hadMediaBin && panels.explorer.zone === 'left' && !panels.explorer.tabGroup) {
+    panels.explorer = {
+      ...panels.explorer,
+      tabGroup: 'left-nav',
+    };
+    panels['media-bin'] = {
+      ...def.panels['media-bin'],
+      zone: 'left',
+      order: panels.explorer.order + 1,
+      tabGroup: 'left-nav',
+    };
+    if (!activeTabByGroup['left-nav']) {
+      activeTabByGroup['left-nav'] = 'explorer';
+    }
+  }
+
+  const hiddenPanels = Array.isArray(obj.hiddenPanels)
+    ? Array.from(new Set(obj.hiddenPanels.filter((x): x is DockPanelId => ALL_DOCK_PANEL_IDS.includes(x))))
+    : [];
+
   return {
     leftWidth: clamp(Number(obj.leftWidth) || def.leftWidth, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH),
     rightWidth: clamp(Number(obj.rightWidth) || def.rightWidth, MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH),
     bottomHeight: clamp(Number(obj.bottomHeight) || def.bottomHeight, MIN_BOTTOM_HEIGHT, MAX_BOTTOM_HEIGHT),
     panels,
-    activeTabByGroup:
-      obj.activeTabByGroup && typeof obj.activeTabByGroup === 'object'
-        ? { ...obj.activeTabByGroup }
-        : {},
+    activeTabByGroup,
+    hiddenPanels,
     zOrder: Array.isArray(obj.zOrder)
       ? Array.from(new Set([...obj.zOrder.filter((x): x is DockPanelId => ALL_DOCK_PANEL_IDS.includes(x)), ...ALL_DOCK_PANEL_IDS]))
       : [...ALL_DOCK_PANEL_IDS],

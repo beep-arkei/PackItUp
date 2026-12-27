@@ -1,6 +1,7 @@
 import React from 'react';
 import { ProjectProvider, useProject } from './state/ProjectContext';
 import { WorkspaceLayoutProvider } from './state/WorkspaceLayoutContext';
+import { MediaBinProvider } from './state/MediaBinContext';
 import { WebLandingPage } from './components/home/WebLandingPage';
 import { DesktopHomeHub } from './components/home/DesktopHomeHub';
 import { LauncherScreen } from './components/launcher/LauncherScreen';
@@ -8,7 +9,6 @@ import { WorkspaceShell } from './components/workspace/WorkspaceShell';
 import { NewProjectWizard } from './components/launcher/NewProjectWizard';
 import { ProjectSettingsModal } from './components/modals/ProjectSettingsModal';
 import { PreferencesModal } from './components/modals/PreferencesModal';
-import { RoadmapModal } from './components/modals/RoadmapModal';
 import { CreditsModal } from './components/modals/CreditsModal';
 import { WindowsDownloadModal } from './components/modals/WindowsDownloadModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
@@ -44,7 +44,6 @@ const AppContent: React.FC = () => {
       {activeModal === 'new-wizard' && <NewProjectWizard />}
       {activeModal === 'project-settings' && <ProjectSettingsModal />}
       {activeModal === 'preferences' && <PreferencesModal />}
-      {activeModal === 'roadmap' && <RoadmapModal />}
       {activeModal === 'credits' && <CreditsModal />}
       {activeModal === 'shortcuts' && <ShortcutsModal />}
       {activeModal === 'live-reload-guide' && <LiveReloadGuideModal />}
@@ -98,7 +97,9 @@ export default function App() {
     <ErrorBoundary>
       <ProjectProvider>
         <WorkspaceLayoutProvider>
-          <AppContent />
+          <MediaBinProvider>
+            <AppContent />
+          </MediaBinProvider>
         </WorkspaceLayoutProvider>
       </ProjectProvider>
     </ErrorBoundary>

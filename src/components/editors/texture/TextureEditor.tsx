@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useProject } from '../../../state/ProjectContext';
+import { useMediaBin } from '../../../state/MediaBinContext';
+import { hasMediaBinDrag, parseMediaBinDrag } from '../../../core/mediaBin';
 import { RESOLUTION_OPTIONS, type AssetStatus } from '../../../core/types';
 import { PixelArtCanvas, type PixelArtCanvasHandle } from './PixelArtCanvas';
 import { ColorGradingPanel, canvasToPngBuffer } from './ColorGradingPanel';
@@ -85,6 +87,7 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     reloadVersion,
     pushToast,
   } = useProject();
+  const { getItemById, resolveItemBlob, pendingEditorAction, consumeEditorAction } = useMediaBin();
 
   const overrideRes = activeProject?.resolutionOverrides?.[path] ?? null;
   const effectivePackRes = overrideRes ?? (activeProject?.targetResolution ?? 16);
@@ -814,11 +817,53 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   };
 
+  const handleMediaBinImageImport = useCallback(
+    async (itemId: string, openPixelizeDirectly = false) => {
+      const item = getItemById(itemId);
+      if (!item || item.kind !== 'image') {
+        if (item) {
+          pushToast(`"${item.name}" is ${item.kind} — drop it on a sound file instead.`, 'warning');
+        }
+        return;
+      }
+      const blob = await resolveItemBlob(item);
+      if (!blob) return;
+      try {
+        const buf = await blob.arrayBuffer();
+        const canvas = await decodeImageBufferToCanvas(buf, item.mimeType || 'image/png');
+        if (openPixelizeDirectly) {
+          setPixelizeState({
+            sourceCanvas: canvas,
+            existingCanvas: cloneCanvasSnapshot(liveCanvasRef.current),
+            isFromImport: true,
+          });
+          return;
+        }
+        const previewUrl = URL.createObjectURL(blob);
+        setDroppedImage({ fileName: item.originalFileName, canvas, previewUrl });
+      } catch {
+        pushToast(`Could not decode image "${item.name}".`, 'error');
+      }
+    },
+    [getItemById, resolveItemBlob, pushToast]
+  );
+
+  // Consume "Send to Active Editor" / "Open in Pixelize" / Explorer drop actions targeting this texture
+  useEffect(() => {
+    if (!pendingEditorAction) return;
+    if (pendingEditorAction.targetPath && pendingEditorAction.targetPath !== path) return;
+    const item = getItemById(pendingEditorAction.itemId);
+    if (!item || item.kind !== 'image') return;
+    const act = pendingEditorAction;
+    consumeEditorAction(act.seq);
+    void handleMediaBinImageImport(act.itemId, act.mode === 'pixelize');
+  }, [pendingEditorAction, path, getItemById, consumeEditorAction, handleMediaBinImageImport]);
+
   return (
     <div
       className="relative flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]"
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return;
+        if (!e.dataTransfer.types.includes('Files') && !hasMediaBinDrag(e.dataTransfer)) return;
         e.preventDefault();
         setCanvasDragOver(true);
       }}
@@ -827,6 +872,13 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
         setCanvasDragOver(false);
       }}
       onDrop={async (e) => {
+        const binPayload = parseMediaBinDrag(e.dataTransfer);
+        if (binPayload) {
+          e.preventDefault();
+          setCanvasDragOver(false);
+          await handleMediaBinImageImport(binPayload.itemId, false);
+          return;
+        }
         if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
         e.preventDefault();
         setCanvasDragOver(false);

@@ -8,6 +8,8 @@ import {
 } from '../../../core/panoramaSlicer';
 import { decodePngRgba, encodePngRgba } from '../../../core/pngCodec';
 import { useProject } from '../../../state/ProjectContext';
+import { useMediaBin } from '../../../state/MediaBinContext';
+import { hasMediaBinDrag, parseMediaBinDrag } from '../../../core/mediaBin';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
 import { RotaryDial } from '../../ui/RotaryDial';
@@ -63,6 +65,7 @@ export const PanoramaInspector: React.FC<PanoramaInspectorProps> = ({
     setActivePath,
     pushToast,
   } = useProject();
+  const { getItemById, resolveItemBytes } = useMediaBin();
 
   const [mode, setMode] = useState<PanoramaSliceMode>('equirectangular');
   const [faceSize, setFaceSize] = useState<(typeof FACE_SIZES)[number]>(512);
@@ -212,13 +215,27 @@ export const PanoramaInspector: React.FC<PanoramaInspectorProps> = ({
         {/* Upload Dropzone */}
         <div
           onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('Files') && !hasMediaBinDrag(e.dataTransfer)) return;
             e.preventDefault();
             setDragOver(true);
           }}
           onDragLeave={() => setDragOver(false)}
-          onDrop={(e) => {
+          onDrop={async (e) => {
             e.preventDefault();
             setDragOver(false);
+            const payload = parseMediaBinDrag(e.dataTransfer);
+            if (payload) {
+              const item = getItemById(payload.itemId);
+              if (!item || item.kind !== 'image') {
+                if (item) pushToast('Drop an image from Media Bin for panorama slicing.', 'warning');
+                return;
+              }
+              const bytes = await resolveItemBytes(item);
+              if (!bytes) return;
+              const file = new File([bytes], item.originalFileName, { type: item.mimeType || 'image/png' });
+              void loadSourceFile(file);
+              return;
+            }
             const f = e.dataTransfer.files?.[0];
             if (f) void loadSourceFile(f);
           }}

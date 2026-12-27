@@ -12,6 +12,8 @@ import {
 import type { AssetStatus } from '../../../core/types';
 import { decodePngRgba, encodePngRgba } from '../../../core/pngCodec';
 import { useProject } from '../../../state/ProjectContext';
+import { useMediaBin } from '../../../state/MediaBinContext';
+import { hasMediaBinDrag, parseMediaBinDrag } from '../../../core/mediaBin';
 import { useResizableSplit } from '../../../core/useResizableSplit';
 import { ToolButton } from '../../ui/ToolButton';
 import { PixelIcon } from '../../ui/PixelIcon';
@@ -105,6 +107,8 @@ export const PaintingStudio: React.FC = () => {
     lockedTargetDims: { width: number; height: number };
   } | null>(null);
 
+  const { getItemById, resolveItemBytes, pendingEditorAction, consumeEditorAction } = useMediaBin();
+  const [stageDragOver, setStageDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingUploadTargetRef = useRef<string | null>(null);
   const createdUrlsRef = useRef<string[]>([]);
@@ -312,6 +316,25 @@ export const PaintingStudio: React.FC = () => {
     pendingUploadTargetRef.current = targetPath;
     fileInputRef.current?.click();
   }, []);
+
+  // Consume Media Bin image dispatches while Painting Studio is active
+  useEffect(() => {
+    if (!pendingEditorAction || !selectedPath) return;
+    const item = getItemById(pendingEditorAction.itemId);
+    if (!item || item.kind !== 'image') return;
+    const act = pendingEditorAction;
+    consumeEditorAction(act.seq);
+    void (async () => {
+      const bytes = await resolveItemBytes(item);
+      if (!bytes) return;
+      try {
+        const canvas = await decodeBufferToCanvas(bytes, item.mimeType || 'image/png');
+        await openPixelizeWithCanvas(selectedPath, canvas);
+      } catch {
+        pushToast(`Could not decode image "${item.name}".`, 'error');
+      }
+    })();
+  }, [pendingEditorAction, selectedPath, getItemById, resolveItemBytes, consumeEditorAction, openPixelizeWithCanvas, pushToast]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -681,7 +704,34 @@ export const PaintingStudio: React.FC = () => {
             </div>
 
             <div
-              className="flex-1 min-h-0 overflow-auto flex items-center justify-center p-8"
+              onDragOver={(e) => {
+                if (!selectedPath || !hasMediaBinDrag(e.dataTransfer)) return;
+                e.preventDefault();
+                setStageDragOver(true);
+              }}
+              onDragLeave={() => setStageDragOver(false)}
+              onDrop={async (e) => {
+                const payload = parseMediaBinDrag(e.dataTransfer);
+                if (!payload || !selectedPath) return;
+                e.preventDefault();
+                setStageDragOver(false);
+                const item = getItemById(payload.itemId);
+                if (!item || item.kind !== 'image') {
+                  if (item) pushToast(`Drop an image from Media Bin onto a painting.`, 'warning');
+                  return;
+                }
+                const bytes = await resolveItemBytes(item);
+                if (!bytes) return;
+                try {
+                  const canvas = await decodeBufferToCanvas(bytes, item.mimeType || 'image/png');
+                  await openPixelizeWithCanvas(selectedPath, canvas);
+                } catch {
+                  pushToast(`Could not decode "${item.name}".`, 'error');
+                }
+              }}
+              className={`relative flex-1 min-h-0 overflow-auto flex items-center justify-center p-8 ${
+                stageDragOver ? 'ring-2 ring-inset ring-[var(--accent)]' : ''
+              }`}
               style={activeWallBgStyle}
             >
               {selected ? (

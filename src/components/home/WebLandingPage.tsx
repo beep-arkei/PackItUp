@@ -414,13 +414,6 @@ export const WebLandingPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveModal('roadmap')}
-                className="hover:text-[#f4f4f5] cursor-pointer"
-              >
-                Roadmap
-              </button>
-              <button
-                type="button"
                 onClick={() => setActiveModal('credits')}
                 className="hover:text-[#f4f4f5] cursor-pointer"
               >

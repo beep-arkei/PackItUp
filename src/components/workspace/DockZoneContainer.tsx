@@ -63,6 +63,7 @@ export const DockZoneContainer: React.FC<DockZoneContainerProps> = ({
     layout,
     mountedPanels,
     panelTitles,
+    panelBadges,
     draggingPanelId,
     setDraggingPanelId,
     movePanelToZone,
@@ -81,7 +82,7 @@ export const DockZoneContainer: React.FC<DockZoneContainerProps> = ({
 
   const groups = useMemo<DockItemGroup[]>(() => {
     const activeInZone = Array.from(mountedPanels)
-      .filter((id) => layout.panels[id].zone === zone)
+      .filter((id) => layout.panels[id].zone === zone && !layout.hiddenPanels.includes(id))
       .sort((a, b) => layout.panels[a].order - layout.panels[b].order);
 
     const seenTabGroups = new Set<string>();
@@ -277,6 +278,7 @@ export const DockZoneContainer: React.FC<DockZoneContainerProps> = ({
                     {grp.isTabGroup ? (
                       grp.panelIds.map((pid) => {
                         const isTabActive = pid === activeId;
+                        const badge = panelBadges[pid] ?? 0;
                         return (
                           <button
                             key={pid}
@@ -290,19 +292,31 @@ export const DockZoneContainer: React.FC<DockZoneContainerProps> = ({
                               unstackPanel(pid);
                             }}
                             title="Click to switch tab · Double-click to unstack"
-                            className={`h-[18px] px-1.5 font-mono-tech text-[9px] uppercase tracking-wider rounded-[2px] cursor-pointer shrink-0 ${
+                            className={`h-[18px] px-1.5 inline-flex items-center gap-1 font-mono-tech text-[9px] uppercase tracking-wider rounded-[2px] cursor-pointer shrink-0 ${
                               isTabActive
                                 ? 'bg-[#222226] text-[#d99b38] border border-[#3f3f46]'
                                 : 'text-[#71717a] hover:text-[#f4f4f5]'
                             }`}
                           >
-                            {panelTitles[pid]}
+                            <span>{panelTitles[pid]}</span>
+                            {badge > 0 && (
+                              <span className="px-1 leading-[13px] text-[8px] bg-[#2e2e33] text-[#d99b38] rounded-[2px]">
+                                {badge}
+                              </span>
+                            )}
                           </button>
                         );
                       })
                     ) : (
-                      <span className="font-mono-tech text-[9px] font-semibold uppercase tracking-wider text-[#a1a1aa] truncate">
-                        {panelTitles[activeId]}
+                      <span className="inline-flex items-center gap-1 min-w-0">
+                        <span className="font-mono-tech text-[9px] font-semibold uppercase tracking-wider text-[#a1a1aa] truncate">
+                          {panelTitles[activeId]}
+                        </span>
+                        {(panelBadges[activeId] ?? 0) > 0 && (
+                          <span className="px-1 leading-[13px] font-mono-tech text-[8px] bg-[#2e2e33] text-[#d99b38] rounded-[2px] shrink-0">
+                            {panelBadges[activeId]}
+                          </span>
+                        )}
                       </span>
                     )}
                   </div>
@@ -374,7 +388,9 @@ export const FloatingDockLayer: React.FC = () => {
 
   const floatingIds = useMemo(
     () =>
-      Array.from(mountedPanels).filter((id) => layout.panels[id].zone === 'floating'),
+      Array.from(mountedPanels).filter(
+        (id) => layout.panels[id].zone === 'floating' && !layout.hiddenPanels.includes(id)
+      ),
     [layout, mountedPanels]
   );
 

@@ -63,7 +63,6 @@ export type PixelIconName =
   | 'merge'
   | 'shuffle'
   | 'info'
-  | 'roadmap'
   | 'credits'
   | 'menu'
   | 'home'
@@ -571,13 +570,6 @@ const ICON_RECTS: Record<PixelIconName, PixelRect[]> = {
     { x: 7, y: 2, w: 2, h: 2 },
     { x: 6, y: 6, w: 3, h: 6 },
     { x: 5, y: 12, w: 6, h: 2 },
-  ],
-  roadmap: [
-    { x: 2, y: 3, w: 3, h: 3 },
-    { x: 5, y: 4, w: 3, h: 1 },
-    { x: 8, y: 7, w: 3, h: 3 },
-    { x: 6, y: 8, w: 2, h: 1 },
-    { x: 11, y: 10, w: 3, h: 3 },
   ],
   credits: [
     { x: 3, y: 3, w: 10, h: 1 },

@@ -92,6 +92,12 @@ export type ExtractAudioResult =
   | { wavBytes: Uint8Array }
   | { error: string };
 
+export interface NativeMediaFilePick {
+  fullPath: string;
+  name: string;
+  sizeBytes: number;
+}
+
 export type UpdaterPhase =
   | 'idle'
   | 'checking'
@@ -172,6 +178,11 @@ export interface PackItUpDesktopBridge {
   stopPackFolderWatch: () => Promise<void>;
   onExternalPackChanged: (cb: (payload: ExternalPackWatchPayload) => void) => () => void;
   extractAudioWithFfmpeg: (fileName: string, bytes: Uint8Array) => Promise<ExtractAudioResult>;
+  getPathForFile: (file: File) => string;
+  pickMediaFilesDialog: () => Promise<NativeMediaFilePick[]>;
+  relinkMediaFileDialog: (defaultName?: string) => Promise<NativeMediaFilePick | null>;
+  statFile: (fullPath: string) => Promise<{ exists: boolean; sizeBytes: number }>;
+  revealAbsolutePath: (fullPath: string) => Promise<boolean>;
   setZoomFactor: (factor: number) => void;
   getZoomFactor: () => number;
   readUiSettings: () => Promise<{ uiScale?: number; fontSize?: string } | null>;

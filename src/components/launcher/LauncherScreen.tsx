@@ -160,9 +160,6 @@ export const LauncherScreen: React.FC = () => {
           <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('preferences')}>
             Preferences
           </ToolButton>
-          <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('roadmap')}>
-            Roadmap
-          </ToolButton>
           <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('credits')}>
             Credits
           </ToolButton>

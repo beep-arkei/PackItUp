@@ -2,13 +2,36 @@ import type { JarRecord, PreferencesState, ProjectConfig, StoredBinary } from '.
 import { DEFAULT_PREFERENCES } from './types';
 
 const DB_NAME = 'PackItUpDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORE_JARS = 'jars';
 const STORE_JAR_ASSETS = 'jarAssets';
 const STORE_PROJECTS = 'projects';
 const STORE_PROJECT_EDITS = 'projectEdits';
 const STORE_PREFERENCES = 'preferences';
+const STORE_MEDIA_BIN = 'packitup_media_bin';
+
+export interface StoredMediaBinRecord {
+  id: string;
+  scope: 'project' | 'global';
+  projectId: string | null;
+  name: string;
+  originalFileName: string;
+  kind: 'image' | 'audio' | 'video';
+  mimeType: string;
+  sizeBytes: number;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  thumbnailDataUrl?: string;
+  waveformPeaks?: number[];
+  blob?: Blob;
+  nativePath?: string;
+  parentId?: string;
+  inSec?: number;
+  outSec?: number;
+  createdAt: number;
+}
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -34,6 +57,11 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_PREFERENCES)) {
         db.createObjectStore(STORE_PREFERENCES, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_MEDIA_BIN)) {
+        const s = db.createObjectStore(STORE_MEDIA_BIN, { keyPath: 'id' });
+        s.createIndex('scope', 'scope', { unique: false });
+        s.createIndex('projectId', 'projectId', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -220,5 +248,47 @@ export async function savePreferences(prefs: PreferencesState): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(STORE_PREFERENCES, 'readwrite');
   tx.objectStore(STORE_PREFERENCES).put({ id: 'global', ...prefs });
+  await txDone(tx);
+}
+
+// Media Bin store — strictly isolated from project edits and exports
+export async function getAllMediaBinRecords(): Promise<StoredMediaBinRecord[]> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_MEDIA_BIN, 'readonly');
+  const rows = await reqToPromise(
+    tx.objectStore(STORE_MEDIA_BIN).getAll() as IDBRequest<StoredMediaBinRecord[]>
+  );
+  return rows.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function putMediaBinRecord(rec: StoredMediaBinRecord): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_MEDIA_BIN, 'readwrite');
+  tx.objectStore(STORE_MEDIA_BIN).put(rec);
+  await txDone(tx);
+}
+
+export async function deleteMediaBinRecord(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_MEDIA_BIN, 'readwrite');
+  tx.objectStore(STORE_MEDIA_BIN).delete(id);
+  await txDone(tx);
+}
+
+export async function clearMediaBinRecords(
+  scope: 'project' | 'global',
+  projectId: string | null
+): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_MEDIA_BIN, 'readwrite');
+  const store = tx.objectStore(STORE_MEDIA_BIN);
+  const all = await reqToPromise(store.getAll() as IDBRequest<StoredMediaBinRecord[]>);
+  for (const r of all) {
+    if (scope === 'global' && r.scope === 'global') {
+      store.delete(r.id);
+    } else if (scope === 'project' && r.scope === 'project' && r.projectId === projectId) {
+      store.delete(r.id);
+    }
+  }
   await txDone(tx);
 }

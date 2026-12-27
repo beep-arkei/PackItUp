@@ -14,6 +14,7 @@ import type {
   NativeEnvironmentInfo,
   NativeExportOptions,
   NativeJarEntry,
+  NativeMediaFilePick,
   NativeSoundIndexEntry,
   NativeSoundIndexResult,
   OpenInPaintResult,
@@ -1017,6 +1018,85 @@ function registerIpcHandlers(): void {
       }
     }
   );
+
+  // Media Bin native path references (zero RAM/copy bloat)
+  const mediaDialogFilters = [
+    {
+      name: 'Media Files',
+      extensions: [
+        'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif',
+        'mp3', 'wav', 'ogg', 'flac', 'm4a',
+        'mp4', 'webm', 'mov', 'mkv', 'm4v',
+      ],
+    },
+    { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] },
+    { name: 'Audio', extensions: ['mp3', 'wav', 'ogg', 'flac', 'm4a'] },
+    { name: 'Video', extensions: ['mp4', 'webm', 'mov', 'mkv', 'm4v'] },
+  ];
+
+  ipcMain.handle('packitup:pick-media-files', async (): Promise<NativeMediaFilePick[]> => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Import Media to Bin (Linked by Reference)',
+      properties: ['openFile', 'multiSelections'],
+      filters: mediaDialogFilters,
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+    const picks: NativeMediaFilePick[] = [];
+    for (const fullPath of res.filePaths) {
+      try {
+        const st = await fs.stat(fullPath);
+        if (st.isFile()) {
+          picks.push({
+            fullPath,
+            name: path.basename(fullPath),
+            sizeBytes: st.size,
+          });
+        }
+      } catch {
+        // skip unreadable entries
+      }
+    }
+    return picks;
+  });
+
+  ipcMain.handle(
+    'packitup:relink-media-file',
+    async (_evt, defaultName?: string): Promise<NativeMediaFilePick | null> => {
+      const res = await dialog.showOpenDialog(mainWindow!, {
+        title: defaultName ? `Relink "${defaultName}"` : 'Relink Missing Media File',
+        properties: ['openFile'],
+        filters: mediaDialogFilters,
+      });
+      if (res.canceled || res.filePaths.length === 0) return null;
+      const fullPath = res.filePaths[0];
+      try {
+        const st = await fs.stat(fullPath);
+        if (!st.isFile()) return null;
+        return { fullPath, name: path.basename(fullPath), sizeBytes: st.size };
+      } catch {
+        return null;
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'packitup:stat-file',
+    async (_evt, fullPath: string): Promise<{ exists: boolean; sizeBytes: number }> => {
+      if (!fullPath || typeof fullPath !== 'string') return { exists: false, sizeBytes: 0 };
+      try {
+        const st = await fs.stat(fullPath);
+        return { exists: st.isFile(), sizeBytes: st.size };
+      } catch {
+        return { exists: false, sizeBytes: 0 };
+      }
+    }
+  );
+
+  ipcMain.handle('packitup:reveal-abs-path', async (_evt, fullPath: string): Promise<boolean> => {
+    if (!fullPath || typeof fullPath !== 'string' || !existsSync(fullPath)) return false;
+    shell.showItemInFolder(fullPath);
+    return true;
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();

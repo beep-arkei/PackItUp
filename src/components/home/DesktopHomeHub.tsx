@@ -475,9 +475,6 @@ export const DesktopHomeHub: React.FC = () => {
           <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('preferences')}>
             Theme
           </ToolButton>
-          <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('roadmap')}>
-            Roadmap
-          </ToolButton>
           <ToolButton variant="ghost" size="xs" onClick={() => setActiveModal('credits')}>
             Credits
           </ToolButton>

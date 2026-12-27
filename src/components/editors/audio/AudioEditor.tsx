@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from '../../../state/ProjectContext';
+import { useMediaBin } from '../../../state/MediaBinContext';
+import {
+  hasMediaBinDrag,
+  parseMediaBinDrag,
+  sliceAudioBufferRange,
+  type MediaBinDragPayload,
+} from '../../../core/mediaBin';
 import { useEditorDirtyGuard } from '../../../core/useEditorDirtyGuard';
 import type { AssetStatus } from '../../../core/types';
 import { renderMultiTrackAndEncodeOgg } from './oggEncoder';
@@ -224,6 +231,12 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
     linkSoundInSoundsJson,
     pushToast,
   } = useProject();
+  const {
+    getItemById,
+    resolveItemBytes,
+    pendingEditorAction,
+    consumeEditorAction,
+  } = useMediaBin();
 
   const [tracks, setTracks] = useState<AudioTrack[]>([]);
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
@@ -1172,6 +1185,98 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
     }
   };
 
+  const handleImportMediaBinItem = useCallback(
+    async (payload: MediaBinDragPayload, dropTimeSec?: number) => {
+      const item = getItemById(payload.itemId);
+      if (!item || (item.kind !== 'audio' && item.kind !== 'video')) {
+        if (item) {
+          pushToast(`"${item.name}" is an image — drop it on a texture instead.`, 'warning');
+        }
+        return;
+      }
+      const bytes = await resolveItemBytes(item);
+      if (!bytes) return;
+      try {
+        const ctx = getAudioCtx();
+        if (item.kind === 'video') {
+          pushToast(`Extracting audio from video "${item.name}"...`, 'info');
+        }
+        let decoded = await decodeMediaToAudioBuffer(bytes, item.originalFileName, ctx);
+        const effIn = payload.inSec ?? item.inSec;
+        const effOut = payload.outSec ?? item.outSec;
+        if (
+          (payload.useSlice || effIn !== undefined || effOut !== undefined) &&
+          (effIn !== undefined || effOut !== undefined)
+        ) {
+          decoded = sliceAudioBufferRange(
+            decoded,
+            effIn ?? 0,
+            effOut ?? decoded.duration
+          );
+        }
+
+        const insertAt = Math.max(0, dropTimeSec ?? playhead);
+        if (tracks.length === 0) {
+          initSingleTrack(item.name, decoded);
+        } else {
+          const targetTrk = selectedTrack ?? tracks[0];
+          pushHistory();
+          const clipId = makeClipId();
+          const newClip: AudioClip = {
+            id: clipId,
+            name: item.name,
+            buffer: decoded,
+            startSec: insertAt,
+            trimStartSec: 0,
+            trimDurationSec: decoded.duration,
+            fadeInSec: 0,
+            fadeOutSec: 0,
+            speed: 1,
+            pitchSemitones: 0,
+            pitchCents: 0,
+            linkPitchSpeed: false,
+            gainPercent: 100,
+            reversed: false,
+          };
+          setTracks((prev) =>
+            prev.map((t) =>
+              t.id === targetTrk.id ? { ...t, clips: [...t.clips, newClip] } : t
+            )
+          );
+          setSelectedClipId(clipId);
+          setIsDirty(true);
+        }
+        pushToast(
+          `Inserted "${item.name}" (${decoded.duration.toFixed(2)}s). Click Save .ogg to encode.`,
+          'success'
+        );
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? err.message : `Could not decode audio from ${item.name}.`,
+          'error'
+        );
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [getItemById, resolveItemBytes, playhead, tracks, selectedTrack, pushToast]
+  );
+
+  // Consume "Send to Active Editor" / Explorer file-row drop dispatches targeting this sound
+  useEffect(() => {
+    if (!pendingEditorAction) return;
+    if (pendingEditorAction.targetPath && pendingEditorAction.targetPath !== path) return;
+    const item = getItemById(pendingEditorAction.itemId);
+    if (!item || (item.kind !== 'audio' && item.kind !== 'video')) return;
+    const act = pendingEditorAction;
+    consumeEditorAction(act.seq);
+    void handleImportMediaBinItem({
+      itemId: act.itemId,
+      inSec: act.inSec,
+      outSec: act.outSec,
+      useSlice: act.mode === 'slice',
+    });
+  }, [pendingEditorAction, path, getItemById, consumeEditorAction, handleImportMediaBinItem]);
+
   const applyPendingImport = (mode: 'insert' | 'new-track' | 'replace') => {
     if (!pendingImport) return;
     const { name, buffer } = pendingImport;
@@ -1475,11 +1580,20 @@ export const AudioEditor: React.FC<{ path: string }> = ({ path }) => {
   return (
     <div
       className="flex-1 min-h-0 flex flex-col bg-[var(--bg-app)]"
-      onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files') && !hasMediaBinDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        setIsDragOver(true);
+      }}
       onDragLeave={() => setIsDragOver(false)}
       onDrop={(e) => {
         e.preventDefault();
         setIsDragOver(false);
+        const binPayload = parseMediaBinDrag(e.dataTransfer);
+        if (binPayload) {
+          void handleImportMediaBinItem(binPayload, playhead);
+          return;
+        }
         const f = e.dataTransfer.files?.[0];
         if (!f) return;
         const ext = getFileExtLower(f.name);

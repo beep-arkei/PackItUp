@@ -57,7 +57,7 @@ export const TopMenuBar: React.FC = () => {
     setActivePath,
   } = useProject();
 
-  const { applyPreset, resetLayout } = useWorkspaceLayout();
+  const { applyPreset, resetLayout, isPanelVisible, togglePanelVisible } = useWorkspaceLayout();
 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [pushMenuOpen, setPushMenuOpen] = useState(false);
@@ -179,6 +179,19 @@ export const TopMenuBar: React.FC = () => {
         action: () => updatePreferences({ showStatusHighlights: !preferences.showStatusHighlights }),
       },
       { divider: true },
+      {
+        label: 'Panel: Media Bin',
+        checked: isPanelVisible('media-bin'),
+        disabled: !activeProject,
+        action: () => togglePanelVisible('media-bin'),
+      },
+      {
+        label: 'Panel: Related Files',
+        checked: isPanelVisible('related-files'),
+        disabled: !activeProject,
+        action: () => togglePanelVisible('related-files'),
+      },
+      { divider: true },
       { label: 'Layout: Default Studio', action: () => applyPreset('default') },
       { label: 'Layout: Wide Canvas', action: () => applyPreset('wide-canvas') },
       { label: 'Layout: 3D Focus', action: () => applyPreset('3d-focus') },
@@ -217,7 +230,6 @@ export const TopMenuBar: React.FC = () => {
       ...(!isDesktop
         ? [{ label: 'Download Windows App (.exe)...', action: () => setActiveModal('windows-download') }, { divider: true }]
         : []),
-      { label: 'Roadmap...', action: () => setActiveModal('roadmap') },
       { label: 'Credits...', action: () => setActiveModal('credits') },
     ],
   };

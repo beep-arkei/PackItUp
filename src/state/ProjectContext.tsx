@@ -68,7 +68,6 @@ export type ModalId =
   | 'new-wizard'
   | 'project-settings'
   | 'preferences'
-  | 'roadmap'
   | 'credits'
   | 'windows-download'
   | 'shortcuts'
@@ -255,7 +254,7 @@ const ProjectContext = createContext<ProjectContextValue | null>(null);
 export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [storageMode] = useState<StorageMode>(() => detectStorageMode());
   const isDesktop = storageMode === 'native-windows';
-  const [appVersion, setAppVersion] = useState('1.1.7');
+  const [appVersion, setAppVersion] = useState('1.2.0');
   const [webRoute, setWebRoute] = useState<'landing' | 'app'>(() => {
     if (typeof window === 'undefined') return 'landing';
     if (detectStorageMode() === 'native-windows') return 'app';
