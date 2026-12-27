@@ -751,6 +751,58 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
     [readAssetData]
   );
 
+  const handleMediaBinImageImport = useCallback(
+    async (itemId: string, openPixelizeDirectly = false) => {
+      const item = getItemById(itemId);
+      if (!item || item.kind !== 'image') {
+        if (item) {
+          pushToast(`"${item.name}" is ${item.kind} — drop it on a sound file instead.`, 'warning');
+        }
+        return;
+      }
+      const blob = await resolveItemBlob(item);
+      if (!blob) return;
+      try {
+        const buf = await blob.arrayBuffer();
+        const canvas = await decodeImageBufferToCanvas(buf, item.mimeType || 'image/png');
+        if (openPixelizeDirectly) {
+          setPixelizeState({
+            sourceCanvas: canvas,
+            existingCanvas: cloneCanvasSnapshot(liveCanvasRef.current),
+            isFromImport: true,
+          });
+          return;
+        }
+        const previewUrl = URL.createObjectURL(blob);
+        setDroppedImage({ fileName: item.originalFileName, canvas, previewUrl });
+      } catch {
+        pushToast(`Could not decode image "${item.name}".`, 'error');
+      }
+    },
+    [getItemById, resolveItemBlob, pushToast]
+  );
+
+  // Consume "Send to Active Editor" / "Open in Pixelize" / Explorer drop actions targeting this texture
+  useEffect(() => {
+    if (loading || missing || !activeProject) return;
+    if (!pendingEditorAction) return;
+    if (pendingEditorAction.targetPath && pendingEditorAction.targetPath !== path) return;
+    const item = getItemById(pendingEditorAction.itemId);
+    if (!item || item.kind !== 'image') return;
+    const act = pendingEditorAction;
+    consumeEditorAction(act.seq);
+    void handleMediaBinImageImport(act.itemId, act.mode === 'pixelize');
+  }, [
+    loading,
+    missing,
+    activeProject,
+    pendingEditorAction,
+    path,
+    getItemById,
+    consumeEditorAction,
+    handleMediaBinImageImport,
+  ]);
+
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center text-xs text-[var(--text-muted)] font-mono-tech">
@@ -816,48 +868,6 @@ export const TextureEditor: React.FC<{ path: string }> = ({ path }) => {
       applyRawCanvas(out, `Replaced with ${fileName}. Click Save Edit to store.`);
     }
   };
-
-  const handleMediaBinImageImport = useCallback(
-    async (itemId: string, openPixelizeDirectly = false) => {
-      const item = getItemById(itemId);
-      if (!item || item.kind !== 'image') {
-        if (item) {
-          pushToast(`"${item.name}" is ${item.kind} — drop it on a sound file instead.`, 'warning');
-        }
-        return;
-      }
-      const blob = await resolveItemBlob(item);
-      if (!blob) return;
-      try {
-        const buf = await blob.arrayBuffer();
-        const canvas = await decodeImageBufferToCanvas(buf, item.mimeType || 'image/png');
-        if (openPixelizeDirectly) {
-          setPixelizeState({
-            sourceCanvas: canvas,
-            existingCanvas: cloneCanvasSnapshot(liveCanvasRef.current),
-            isFromImport: true,
-          });
-          return;
-        }
-        const previewUrl = URL.createObjectURL(blob);
-        setDroppedImage({ fileName: item.originalFileName, canvas, previewUrl });
-      } catch {
-        pushToast(`Could not decode image "${item.name}".`, 'error');
-      }
-    },
-    [getItemById, resolveItemBlob, pushToast]
-  );
-
-  // Consume "Send to Active Editor" / "Open in Pixelize" / Explorer drop actions targeting this texture
-  useEffect(() => {
-    if (!pendingEditorAction) return;
-    if (pendingEditorAction.targetPath && pendingEditorAction.targetPath !== path) return;
-    const item = getItemById(pendingEditorAction.itemId);
-    if (!item || item.kind !== 'image') return;
-    const act = pendingEditorAction;
-    consumeEditorAction(act.seq);
-    void handleMediaBinImageImport(act.itemId, act.mode === 'pixelize');
-  }, [pendingEditorAction, path, getItemById, consumeEditorAction, handleMediaBinImageImport]);
 
   return (
     <div
